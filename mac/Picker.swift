@@ -20,7 +20,9 @@ struct AgentMark: View {
             "antigravity": ["com.google.antigravity", "com.google.antigravity.ide"]
         ]
         for spec in Harness.all {
-            for identifier in bundles[spec.id] ?? [] {
+            // Documentation uses only the attributed static set, never machine-specific artwork.
+            let installed = CommandLine.arguments.contains("--demo") ? [] : (bundles[spec.id] ?? [])
+            for identifier in installed {
                 // Grok Build shares an ID with Cursor, so use the bundled Grok mark.
                 guard let url = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier).first(where: {
                     $0.lastPathComponent.caseInsensitiveCompare(spec.name + ".app") == .orderedSame &&
@@ -445,7 +447,12 @@ struct LibrarySidebar: View {
                 Text(String(m.matchCount)).monospacedDigit()
                 Spacer()
                 if m.skill { SkillFilter() }
-                else if m.indexing { ProgressView().controlSize(.mini).help(L("正在检查会话…")) }
+                if (m.loading || m.indexing) && !m.blocking {
+                    ProgressView().controlSize(.mini)
+                    Button { m.stopReading() } label: { Image(systemName: "stop.circle").font(.system(size: 14)) }
+                        .buttonStyle(.plain).help(L("停止读取，重新加载可继续检查"))
+                        .accessibilityLabel(L("停止读取"))
+                }
             }.font(.system(size: 11)).foregroundStyle(.secondary).frame(height: 19).padding(.top, 18)
                 .padding(.horizontal, 6).padding(.bottom, 8)
             GeometryReader { viewport in

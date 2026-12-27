@@ -169,3 +169,33 @@ struct ManagedSkill: View {
         }
     }
 }
+
+struct SkillWarnings: View {
+    let risks: [String: [String]]
+    @State private var showing = false
+    private var labels: [String: String] {
+        ["script": L("脚本或可执行文件"), "binary": L("无法预览"), "masked": L("预览已遮盖"), "truncated": L("超出预览长度")]
+    }
+    var body: some View {
+        Button { showing = true } label: {
+            Label(String(risks.count) + L(" 个标记文件 · 查看原文件风险"), systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        }.buttonStyle(.plain)
+            .popover(isPresented: $showing) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(L("预览可能截断或遮盖内容。复制保留原始文件，目标客户端可能自动加载。"))
+                        .fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 9) {
+                            ForEach(risks.keys.sorted(), id: \.self) { path in
+                                Text(verbatim: path).font(.body.monospaced()).textSelection(.enabled)
+                                Text(verbatim: risks[path, default: []].compactMap { labels[$0] }.joined(separator: " · "))
+                                    .foregroundStyle(.secondary)
+                                Divider()
+                            }
+                        }
+                    }.frame(height: min(250, CGFloat(risks.count) * 75))
+                }.padding(18).frame(width: 370)
+            }
+    }
+}

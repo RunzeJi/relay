@@ -135,13 +135,14 @@ class BridgeTests(unittest.TestCase):
         dst = self.root / ".claude/skills/notes"
         self.cli(*args)
         self.assertFalse(dst.exists())
-        self.cli(*args, "--apply")
+        self.cli(*args, "--apply", ok=False)
+        self.cli(*args, "--apply", "--accept-risk")
         self.assertTrue(os.access(dst / "script", os.X_OK))
         (dst / "SKILL.md").write_text("existing")
         self.cli(*args, "--apply", ok=False)
         self.assertEqual((dst / "SKILL.md").read_text(), "existing")
         self.cli("skills", "--from", "claude", "--to", "codex", "--name", "notes",
-                 "--target-dir", self.root / "back", "--apply")
+                 "--target-dir", self.root / "back", "--apply", "--accept-risk")
         self.assertEqual((self.root / "back/notes/refs/info.bin").read_bytes(), bytes(range(256)))
 
     def test_skill_unsafe_sources(self):
@@ -208,7 +209,10 @@ class BridgeTests(unittest.TestCase):
                 args.update(token=reply["token"])
                 plan = desktop.run(dict(args, action="plan"))
                 self.assertFalse(Path(plan["destination"]).exists())
-                saved = desktop.run(dict(args, action="apply"))
+                with self.assertRaises(ValueError):
+                    desktop.run(dict(args, action="apply"))
+                saved = desktop.run(dict(args, action="apply", approvedPath=plan["destination"],
+                                         plannedID=plan["sid"], plannedAt=plan["plannedAt"]))
                 self.assertEqual(visible(src), visible(Path(saved["saved"])))
                 self.assertIn(saved["sid"], saved["resume"])
                 self.assertIn(target, saved["resume"])

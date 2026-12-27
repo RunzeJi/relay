@@ -37,7 +37,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(preview["status"], "ready")
         dest = Path(preview["destination"])
         self.assertFalse(dest.exists())
-        out = desktop.dispatch(dict(args, action="apply", token=preview["token"]))
+        out = desktop.dispatch(dict(args, action="apply", token=preview["token"], approvedPath=str(dest), acceptRisk=True))
         self.assertEqual(Path(out["saved"]), dest)
         self.assertEqual((dest/"SKILL.md").read_bytes(), (folder/"SKILL.md").read_bytes())
         self.assertEqual((dest/"assets/data.bin").read_bytes(), bytes(range(64)))

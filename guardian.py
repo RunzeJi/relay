@@ -4,6 +4,7 @@ import re
 import shlex
 
 import history
+import storage
 from l10n import tr
 
 
@@ -164,7 +165,7 @@ def cards(rows):
 def headline(path):
     """Label a thread by its latest readable action. Reads a bounded tail and only cleaned fields."""
     rows = []
-    with path.open("rb") as stream:
+    with storage.regular(path) as stream:
         stream.seek(max(0, stream.seek(0, 2) - 262144))
         for i, line in enumerate(stream.read().splitlines(), 1):
             try:

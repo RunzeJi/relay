@@ -79,11 +79,14 @@ Relay reads `~/.codex` and `~/.claude` by default. Change them in Settings.
 
 ## Storage and safety
 
-- Imports create a file in `sessions/YYYY/MM/DD` for Codex or `projects/<project>` for Claude Code. Indexes, databases, settings and sign-ins are not changed.
-- Relay checks the source again before writing. If it changed after the preview, you review it again.
-- Existing files are never overwritten. Only you can read exported files.
-- Secret masking is rule-based and can miss things or mask too much. Treat exports as private.
-- When you continue a conversation, the destination tool may send its history to the model provider it uses.
+- Treat imported conversations as untrusted input. Inspect the full project path and source, including voice transcripts. Instructions may influence the destination agent when resumed. The destination may send history to its provider. Confirm the web address before opening any link.
+- Relay adds new files under `sessions/YYYY/MM/DD` or `projects/<project>`. It checks source metadata and content on review and write. If export data changes, preview it again. Keep files in a trusted local folder. Shared folders, backups and clipboard synchronization can expose data. Export files start with owner-only permissions, without encryption. Masking is best effort.
+- Session limits are 128 MiB per JSONL file, 8 MiB per line and 250,000 lines. The app limits converter replies to 64 MiB. A conversion has a 110-second deadline. Stop a preview or background scan from the sidebar. Reload to restart. A batch stops after the active item, retaining completed files.
+- Skills are limited to 10,000 entries, 32 directory levels, 32 MiB per file and 128 MiB per skill. A text preview covers at most the first 512 KiB. Masking and script detection are heuristic. Binary files cannot be previewed. Only copy trusted originals. Review each marked path and acknowledge scripts, executables, binary files, masked previews and truncated previews. The original files retain their contents and executable status. A destination tool may load them automatically.
+- Session and skill sources must be regular, unlinked files. Avoid symbolic links and changing the source or destination during transfer. Path checks and exclusive publication reduce accidental overwrites but do not isolate malicious local processes. Different project names can normalize to the same Claude folder. Verify the path in the review.
+- Build only trusted source with local Apple tools. The application is not notarized. For disclosure and data handling see [SECURITY.md](../SECURITY.md).
+
+Prefer a source build and normal macOS security checks. For a specific download whose source and integrity you independently verified, see [optional troubleshooting](../README.md#optional-troubleshooting-for-a-verified-download). That optional step uses administrator privileges recursively inside the specified bundle. Stop on malware, invalid-signature or tampering warnings.
 
 ## Command line
 
@@ -99,14 +102,15 @@ The command line speaks Chinese by default. Put `--lang en` before the subcomman
 
 `import` and `skills` only preview until you add `--apply`. If records are damaged or missing, `import` also needs `--allow-partial`.
 
+For flagged Skills, review the files first. Copying them requires both `--apply` and `--accept-risk`. The export and handoff commands write immediately. Use a trusted Python interpreter on PATH.
+
 These examples only write to a temporary folder:
 
 ```sh
-work="$(mktemp -d)" && mkdir "$work/project"
-
-./bridge --lang en handoff examples/claude.jsonl -o "$work/history.md"
-./bridge --lang en import examples/codex.jsonl --to claude --project "$work/project" --home "$work/claude" --apply
-./bridge --lang en list --from claude --home "$work/claude"
+work="$(mktemp -d)" && mkdir "$work/project" &&
+  ./bridge --lang en handoff examples/claude.jsonl -o "$work/history.md" &&
+  ./bridge --lang en import examples/codex.jsonl --to claude --project "$work/project" --home "$work/claude" --apply &&
+  ./bridge --lang en list --from claude --home "$work/claude"
 ```
 
 Without `--home`, Relay uses your real client folder. For `skills`, set folders with `--source-dir` and `--target-dir`.
@@ -137,3 +141,5 @@ python3 -B tests/native_smoke.py           # reads back in the real clients, nee
 ```
 
 `native_smoke.py` uses isolated temporary folders and made-up credentials, and sends no messages.
+
+The optional screenshot checks require Pillow. Use synthetic fixtures only.

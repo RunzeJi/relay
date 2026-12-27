@@ -7,6 +7,7 @@ import sqlite3
 from uuid import UUID
 
 import history
+import storage
 from l10n import tr
 
 INDEX_BYTES = 8 * 1024 * 1024
@@ -47,7 +48,7 @@ def indexed(root):
     if path.is_symlink() or not path.is_file():
         return names
     try:
-        with path.open("rb") as stream:
+        with storage.regular(path) as stream:
             size = stream.seek(0, 2)
             stream.seek(max(0, size - INDEX_BYTES))
             if size > INDEX_BYTES:
@@ -142,7 +143,7 @@ def thread_details(payload):
 def session_header(path, details=None):
     """A sub-thread's session_id may belong to its parent. Never inherit that title."""
     uid = identifier(path.stem[-36:]) if path.stem.startswith("rollout-") else None
-    with path.open("rb") as stream:
+    with storage.regular(path) as stream:
         raw = stream.readline(2097152)
         while raw and not raw.strip():
             raw = stream.readline(2097152)
@@ -163,7 +164,7 @@ def session_header(path, details=None):
     if guardian.is_guardian(payload):
         # Never use title fallback on a Guardian prompt. Read only a bounded tail for ordering.
         approval = timestamp(payload.get("timestamp") or row.get("timestamp")) or 0
-        with path.open("rb") as stream:
+        with storage.regular(path) as stream:
             stream.seek(max(0, stream.seek(0, 2) - 262144))
             for line in reversed(stream.read().splitlines()):
                 try:

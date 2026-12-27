@@ -5,6 +5,7 @@ struct BatchItem: Identifiable {
     let entry: Entry
     var token = "", destination = ""
     var files = 0
+    var risks = [String: [String]]()
     // Sessions only.
     var project = "", messages = 0
     var partial = false, lossy = false
@@ -26,7 +27,8 @@ struct Batch {
     var copied: Int { items.filter { $0.state == .copied }.count }
     var partial: Int { items.filter { $0.state == .ready && $0.partial }.count }
     var homeless: [String] { items.filter { $0.state == .needsProject }.map(\.id) }
-    var canApply: Bool { phase == .review && ready > 0 && (partial == 0 || accept) }
+    var risky: Bool { !sessions && items.contains { $0.state == .ready && !$0.risks.isEmpty } }
+    var canApply: Bool { phase == .review && ready > 0 && ((partial == 0 && !risky) || accept) }
 }
 
 private struct BatchRow: View {
@@ -61,6 +63,9 @@ private struct BatchRow: View {
                         AgentMark(id: client == "codex" ? "claude" : "codex", size: 15)
                     }
                     Text(verbatim: item.entry.title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+                }
+                if !item.risks.isEmpty && item.state == .ready {
+                    SkillWarnings(risks: item.risks)
                 }
                 Text(verbatim: look.text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -106,7 +111,7 @@ struct BatchReview: View {
                         Button(L("统一选择工程…")) { m.chooseBatchProject(batch.homeless) }.disabled(m.demo || m.blocking)
                     }
                 }
-                Text(L("每段会话在目标客户端新建一份，不会执行历史命令或修改原文件。"))
+                Text(L("请核对每个工程及历史来源。继续对话时，客户端可能向模型服务发送历史。"))
                 if batch.partial > 0 {
                     Toggle(L("我已了解其中 ") + String(batch.partial) + L(" 个会话有缺失记录，继续导入其余文本"),
                            isOn: Binding(get: { m.batch?.accept == true }, set: { m.batch?.accept = $0 }))
@@ -115,7 +120,11 @@ struct BatchReview: View {
                 if let state = m.clientState(m.target), state.state != "installed", !m.demo {
                     Label(state.label + " · " + L("只写入目录，不安装客户端。"), systemImage: "info.circle").foregroundStyle(.orange)
                 }
-                Text(L("文件按原样复制，不覆盖已有 Skill。请先确认脚本及配置可信，目标客户端可能自动加载 Skill。"))
+                Text(L("预览可能截断或遮盖内容。复制保留原始文件，目标客户端可能自动加载。"))
+                if batch.risky {
+                    Toggle(L("我已核对标记文件，信任原始内容并继续复制"),
+                           isOn: Binding(get: { m.batch?.accept == true }, set: { m.batch?.accept = $0 }))
+                }
             }
         }.lineSpacing(3).fixedSize(horizontal: false, vertical: true)
     }

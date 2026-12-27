@@ -39,7 +39,7 @@ class MixedSessions(unittest.TestCase):
             preview = desktop.run(dict(self.args, source=entry["client"], action="preview", path=entry["path"]))
             for field in ["status", "date", "partial"]:
                 self.assertEqual(summary[field], preview[field])
-            self.assertEqual(summary["revision"], preview["token"])
+            self.assertEqual(summary["revision"], preview["revision"])
 
     def test_invalid_missing_and_wrong_format(self):
         self.codex.write_text("invalid\n")

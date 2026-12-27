@@ -2,11 +2,18 @@
 import l10n
 from l10n import tr
 import json
+import hashlib
+import os
+import storage
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import chain
+
+MAX_SESSION = 128 * 1024 * 1024
+MAX_LINE = 8 * 1024 * 1024
+MAX_ROWS = 250000
 
 FORMAT = "session-bridge/1"
 LABELS = {
@@ -102,6 +109,7 @@ class Chat:
     locations: dict = field(default_factory=lambda: defaultdict(list))
     cwd: str = ""
     approvals: list = None
+    digest: str = ""
 
     def note(self, kind, line):
         self.counts[kind] += 1
@@ -339,8 +347,16 @@ def read(path, source="auto", *, inspect_approvals=False):
     if not path.is_file():
         raise ValueError(tr("需要单个普通 JSONL 文件"))
     def records():
-        with path.open("rb") as f:
-            for i, raw in enumerate(f, 1):
+        digest = hashlib.sha256()
+        total = 0
+        with storage.regular(path) as f:
+            if os.fstat(f.fileno()).st_size > MAX_SESSION:
+                raise ValueError(tr("会话文件超过 128 MiB，请选择较小的文件。"))
+            for i, raw in enumerate(iter(lambda: f.readline(MAX_LINE + 1), b""), 1):
+                total += len(raw)
+                if i > MAX_ROWS or len(raw) > MAX_LINE or total > MAX_SESSION:
+                    raise ValueError(tr("会话超过限制，最多 25 万行、每行 8 MiB、总计 128 MiB。"))
+                digest.update(raw)
                 if not raw.strip():
                     continue
                 try:
@@ -355,6 +371,7 @@ def read(path, source="auto", *, inspect_approvals=False):
                     if isinstance(cwd, str) and cwd.startswith("/") and not CONTROL.search(cwd):
                         chat.cwd = cwd
                 yield i, row
+        chat.digest = digest.hexdigest()
 
     rows = records()
     for i, row in rows:

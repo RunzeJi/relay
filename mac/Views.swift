@@ -403,12 +403,17 @@ struct Review: View {
         VStack(alignment: .leading, spacing: 10) {
             if !m.skill {
                 Text(String(m.preview?.messages?.count ?? 0) + L(" 条可见消息将写入新会话。不会执行历史命令或修改原文件。"))
+                Text(L("请核对每个工程及历史来源。继续对话时，客户端可能向模型服务发送历史。")).foregroundStyle(.secondary)
             } else {
                 if let state = m.clientState(m.target), state.state != "installed", !m.demo {
                     Label(state.label + " · " + L("只写入目录，不安装客户端。"), systemImage: "info.circle")
                         .foregroundStyle(.orange)
                 }
                 Text(L("按原样复制 ") + String(m.preview?.resources?.count ?? 0) + L(" 个文件。请先确认脚本及配置可信，目标客户端可能自动加载 Skill。"))
+                if let risks = m.preview?.risks, !risks.isEmpty {
+                    SkillWarnings(risks: risks)
+                    Toggle(L("我已核对标记文件，信任原始内容并继续复制"), isOn: $m.accept)
+                }
             }
         }.lineSpacing(3).fixedSize(horizontal: false, vertical: true)
     }
@@ -433,7 +438,7 @@ struct Review: View {
                 Button(L("取消")) { m.confirm = false }.keyboardShortcut(.cancelAction)
                 Button(m.skill ? L("确认复制") : L("确认导入")) { m.apply() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(m.blocking || (m.preview?.partial == true && !m.accept))
+                    .disabled(m.blocking || ((m.preview?.partial == true || m.preview?.needsRiskReview == true) && !m.accept))
                     .tourRing(m.tourStage == .confirm)
             }.controlSize(.large)
         }.padding(25).frame(width: 604)

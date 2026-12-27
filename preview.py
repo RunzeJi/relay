@@ -1,7 +1,6 @@
 """Read one local, allowlisted file without resolving symlinks or rendering HTML."""
 import codecs
 import hashlib
-import os
 from pathlib import Path
 import stat
 
@@ -12,35 +11,11 @@ from l10n import tr
 LIMIT = 512 * 1024
 
 
-def describe(src):
-    items = storage.resources(src)
-    identity = [(str(path), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_mode)
-                for path, info in items]
-    return items, hashlib.sha256(repr(identity).encode()).hexdigest()
+SCRIPT_TYPES = {".sh", ".bash", ".zsh", ".command", ".ps1", ".py", ".rb", ".pl", ".js", ".ts",
+                ".mjs", ".cjs", ".swift", ".scpt", ".applescript", ".dylib", ".so"}
 
 
-def read(src, items, relative):
-    path = Path(relative)
-    expected = dict(items).get(path)
-    if (not expected or not stat.S_ISREG(expected.st_mode) or path.is_absolute()
-            or ".." in path.parts or str(path) != relative):
-        raise ValueError(tr("该文件不在 Skill 资源清单中。"))
-    directory_flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
-    fd = os.open(src, directory_flags)
-    try:
-        for component in path.parts[:-1]:
-            child = os.open(component, directory_flags, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        file_fd = os.open(path.name, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=fd)
-        with os.fdopen(file_fd, "rb") as f:
-            actual = os.fstat(file_fd)
-            if (not os.path.samestat(expected, actual) or actual.st_nlink != 1
-                    or actual.st_mtime_ns != expected.st_mtime_ns):
-                raise ValueError(tr("源文件已改变，请重新预览"))
-            data = f.read(LIMIT + 1)
-    finally:
-        os.close(fd)
+def decode(data):
     truncated = len(data) > LIMIT
     try:
         text = codecs.getincrementaldecoder("utf-8-sig")().decode(data[:LIMIT], final=not truncated)
@@ -49,4 +24,47 @@ def read(src, items, relative):
     if "\x00" in text:
         return dict(binary=True)
     safe = history.CONTROL.sub("", text)
-    return dict(doc=history.SECRET.sub(tr("[已遮盖]"), safe), truncated=truncated)
+    masked, count = history.SECRET.subn(tr("[已遮盖]"), safe)
+    return dict(doc=masked, truncated=truncated, masked=bool(count))
+
+
+def inspect_skill(src, items, relative="SKILL.md"):
+    """Bind the displayed bytes, per-file flags and copy approval to one manifest."""
+    wanted = Path(relative)
+    if wanted.is_absolute() or ".." in wanted.parts or str(wanted) != relative:
+        raise ValueError(tr("该文件不在 Skill 资源清单中。"))
+    manifest, digests, risks, selected = [], {}, {}, None
+    for rel, info in items:
+        flags = []
+        if stat.S_ISREG(info.st_mode):
+            digest = hashlib.sha256()
+            with storage.regular(src / rel, info) as stream:
+                data = stream.read(min(info.st_size, LIMIT + 1))
+                digest.update(data)
+                remaining = info.st_size - len(data)
+                while remaining:
+                    block = stream.read(min(remaining, 1 << 20))
+                    if not block:
+                        raise ValueError(tr("源文件已改变，请重新预览"))
+                    remaining -= len(block)
+                    digest.update(block)
+                if stream.read(1):
+                    raise ValueError(tr("源文件已改变，请重新预览"))
+            digests[rel] = digest.hexdigest()
+            view = decode(data)
+            if rel == wanted:
+                selected = view
+            if info.st_mode & 0o111 or rel.suffix.lower() in SCRIPT_TYPES or data.startswith(b"#!"):
+                flags.append("script")
+            if view.get("binary"):
+                flags.append("binary")
+            if info.st_size > LIMIT:
+                flags.append("truncated")
+            if view.get("masked"):
+                flags.append("masked")
+            if flags:
+                risks[str(rel)] = flags
+        manifest.append((str(rel), storage.signature(info), digests.get(rel)))
+    if selected is None:
+        raise ValueError(tr("该文件不在 Skill 资源清单中。"))
+    return hashlib.sha256(repr(manifest).encode()).hexdigest(), digests, risks, selected

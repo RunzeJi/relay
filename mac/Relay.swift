@@ -110,6 +110,64 @@ import SwiftUI
         }
         do {
             m.theme = "dark"
+            if CommandLine.arguments.contains("--verify-docs") {
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 900 }) else { exit(110) }
+                let english = CommandLine.arguments.contains("--english")
+                let lang = english ? "en" : "zh"
+                m.setLanguage(english ? "en" : "zh-Hans")
+                m.skill = false
+                m.source = "claude"
+                try m.seed()
+                print("Output", m.sandbox.path)
+                window.setContentSize(NSSize(width: 1220, height: 788))
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                m.refresh()
+                await settle()
+                window.makeFirstResponder(nil)
+                guard let first = m.current, m.preview?.messages?.count == 4 else { exit(111) }
+                // Stop a pending selection before it can replace the reader.
+                m.select(first, settling: true)
+                m.stopReading()
+                await settle()
+                guard !m.loading && m.preview == nil else { exit(118) }
+                m.select(first)
+                await settle()
+                guard m.preview?.messages?.count == 4 else { exit(119) }
+                for theme in ["dark", "light"] {
+                    m.theme = theme
+                    await settle()
+                    try snapshot("sessions-\(lang)-\(theme)")
+                }
+                m.switchMode(true)
+                await settle()
+                m.changePair("codex", "claude")
+                await settle()
+                guard m.current?.title == "release-notes", m.preview?.needsRiskReview == true else { exit(112) }
+                for entry in m.matches.filter({ m.canChoose($0) }).prefix(3) { m.toggleChosen(entry) }
+                guard m.chosen.count == 3 else { exit(113) }
+                window.makeFirstResponder(nil)
+                for theme in ["dark", "light"] {
+                    m.theme = theme
+                    await settle()
+                    try snapshot("skills-\(lang)-\(theme)")
+                }
+                m.clearChosen()
+                m.review()
+                await settle()
+                guard m.confirm, !m.accept, m.destination.hasPrefix(m.sandbox.path + "/") else { exit(114) }
+                m.apply()
+                guard m.confirm, !FileManager.default.fileExists(atPath: m.destination) else { exit(115) }
+                guard let view = window.attachedSheet?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(116) }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])!.write(to: m.sandbox.appendingPathComponent("risk-\(lang).png"))
+                m.accept = true
+                m.apply()
+                await settle()
+                guard m.result?.saved == m.destination else { exit(117) }
+                print("Documentation and risk gate OK")
+                exit(0)
+            }
             if CommandLine.arguments.contains("--verify-targets") {
                 guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 900 }) else { exit(78) }
                 func need(_ ok: Bool, _ line: Int = #line) { if !ok { print("FAILED", line); exit(79) } }
@@ -616,6 +674,10 @@ import SwiftUI
                 let taken = URL(fileURLWithPath: m.root("claude")).appendingPathComponent(ready[3].title)
                 try fm.createDirectory(at: taken, withIntermediateDirectories: true)
                 try Data("mine".utf8).write(to: taken.appendingPathComponent("SKILL.md"))
+                need(m.batch?.risky == true && m.batch?.canApply == false)
+                m.applyBatch()
+                need(m.batch?.phase == .review)
+                m.batch?.accept = true
                 let review = try sheet("batch-review")
                 await click(review, right: 75, y: review.contentView!.bounds.height - 41)
                 await settle()
@@ -635,6 +697,7 @@ import SwiftUI
                 // The one that changed can be copied straight away after a new review.
                 m.review()
                 await settle()
+                if m.batch?.risky == true { m.batch?.accept = true }
                 m.applyBatch()
                 await settle()
                 need(m.batch?.copied == 1 && fm.contentsEqual(atPath: ready[1].path, andPath: m.root("claude") + "/" + ready[1].title))

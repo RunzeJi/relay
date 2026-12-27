@@ -75,7 +75,7 @@ archived_sessions/
 /HANDOFF*.md
 
 # Local audit notes, reference images and generated window captures.
-# Only individually reviewed README images are tracked.
+# Publish only reviewed demo images under docs/images.
 /VERIFICATION*.md
 /design/
 /screenshots/

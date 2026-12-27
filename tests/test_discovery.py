@@ -129,7 +129,7 @@ class DiscoveryTests(unittest.TestCase):
         args = dict(self.req, path=str(src), action="preview")
         preview = desktop.run(args)
         self.assertFalse(self.cc.exists())
-        args.update(action="apply", token=preview["token"])
+        args.update(action="apply", token=preview["token"], approvedPath=preview["destination"])
         collision = self.create(self.project / ".claude/skills", "example")
         with self.assertRaises(ValueError):
             desktop.run(args)

@@ -79,11 +79,14 @@ Relay 只处理包含 `SKILL.md` 的独立文件夹，文件原样复制，包�
 
 ## 存储与安全
 
-- 导入 Codex 时在 `sessions/YYYY/MM/DD` 新建文件，导入 Claude Code 时在 `projects/<工程>` 新建文件。不改动索引、数据库、配置或登录信息。
-- 写入前会再次核对源文件。预览之后有变化的，需要重新确认。
-- 新文件不会覆盖已有文件。导出的文件只有当前用户可读写。
-- 密钥遮盖靠规则匹配，可能遗漏或误判。导出内容请按私密资料处理。
-- 在目标工具里继续对话时，它可能把历史发送给所用的模型服务。
+- 将外部会话视为不可信输入。请核对完整工程路径、来源与语音转写。历史指令可能影响恢复后的客户端，客户端可能把历史发送给服务商。打开外链前请核对地址。
+- Relay 在 `sessions/YYYY/MM/DD` 或 `projects/<工程>` 中新建文件。预览和写入时检查源文件元数据与内容。导出前若内容已变化，请重新预览。在可信本地目录操作。共享文件夹、备份及剪贴板同步可能暴露内容。导出默认仅授予当前用户权限，不加密。规则遮盖可能遗漏。
+- 会话 JSONL 限 128 MiB、每行 8 MiB、25 万行。应用限制单次转换器返回数据为 64 MiB，转换处理时限为 110 秒。侧栏可停止预览或后台扫描，重新加载可重试。批量写入在当前项结束后停止，已完成的项保留。
+- 每个 Skill 最多 1 万个条目、32 层目录、单文件 32 MiB、合计 128 MiB。文本仅预览前 512 KiB，二进制不提供正文预览，脚本识别及遮盖可能遗漏。请检查标记的脚本、可执行文件、二进制及预览被遮盖或截断的原文件，再勾选信任。复制保留原始内容和可执行属性，目标工具可能自动加载。
+- 会话文件和 Skill 内文件须为普通文件，避免使用软硬链接。传输期间请勿改动源文件或目标目录。路径检查和排他发布不能隔离恶意本地进程。不同工程名可能映射到同一 Claude 目录，请核对确认单。
+- 仅用本机 Apple 开发工具构建可信源码。应用未经公证。安全反馈和数据处理见 [SECURITY.md](../SECURITY.md)。
+
+优先从源码构建并使用系统安全打开流程。仅对已独立核验来源和完整性的特定下载副本，参见 [README 可选故障排查](../README.zh-CN.md#可选故障排查已核验的下载副本)。该可选步骤会以管理员权限递归处理指定的应用包。出现恶意软件、签名异常或篡改警告时应停止。
 
 ## 命令行
 
@@ -99,14 +102,13 @@ Relay 只处理包含 `SKILL.md` 的独立文件夹，文件原样复制，包�
 
 `import` 和 `skills` 默认只预览，加 `--apply` 才写入。记录有损坏或缺失时，`import` 还需要 `--allow-partial`。
 
-下面的例子只写临时目录，可以放心运行：
+复制标记的 Skill 时请先审阅，需要同时指定 `--apply` 和 `--accept-risk`。导出命令直接写入。请使用 PATH 中可信的 Python。
 
 ```sh
-work="$(mktemp -d)" && mkdir "$work/project"
-
-./bridge handoff examples/codex.jsonl -o "$work/历史记录.md"
-./bridge import examples/codex.jsonl --to claude --project "$work/project" --home "$work/claude" --apply
-./bridge list --from claude --home "$work/claude"
+work="$(mktemp -d)" && mkdir "$work/project" &&
+  ./bridge handoff examples/codex.jsonl -o "$work/历史记录.md" &&
+  ./bridge import examples/codex.jsonl --to claude --project "$work/project" --home "$work/claude" --apply &&
+  ./bridge list --from claude --home "$work/claude"
 ```
 
 去掉 `--home` 就会使用真实的客户端目录。`skills` 可用 `--source-dir` 和 `--target-dir` 指定目录。
@@ -137,3 +139,5 @@ python3 -B tests/native_smoke.py           # 真实客户端读回，需已安�
 ```
 
 `native_smoke.py` 使用隔离的临时目录和虚构凭据，不会发送消息。
+
+可选截图检查需要 Pillow。请只使用合成样本。

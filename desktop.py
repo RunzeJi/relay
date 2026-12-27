@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import stat
+import signal
 import sys
 
 import discovery
@@ -26,12 +27,12 @@ class Stale(ValueError):
 
 def fingerprint(path):
     info = path.stat()
-    return str((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+    return str(storage.signature(info))
 
 
 def title(path):
     project, label = "", ""
-    with path.open("rb") as stream:
+    with storage.regular(path) as stream:
         for line in stream.read(524288).splitlines()[:100]:
             try:
                 row = history.legacy_codex(history.mapping(json.loads(line)))
@@ -162,7 +163,7 @@ def session_error(exc):
 
 
 def check_destination(req, path):
-    if req.get("approvedPath", str(path)) != str(path):
+    if req.get("approvedPath") != str(path):
         raise ValueError(tr("目标路径已变化，请重新确认。"))
 
 
@@ -174,9 +175,10 @@ def skill(req, src, root):
         if src.name.startswith("."):
             raise ValueError(tr("不支持隐藏目录"))
         if action == "resource":
-            items, token = preview.describe(src)
+            items = storage.resources(src)
+            token, _, _, selected = preview.inspect_skill(src, items, req["relative"])
             check(req, token)
-            return preview.read(src, items, req["relative"])
+            return selected
         logical = discovery.declared_name(src / "SKILL.md")
         target = discovery.target_library(req)
         status, reason = target.conflict(src, logical, dst)
@@ -186,16 +188,19 @@ def skill(req, src, root):
             storage.fresh(dst)
             if src in dst.parents or dst in src.parents:
                 raise ValueError(tr("Skill 来源和目标不可嵌套"))
-        items, token = preview.describe(src)
+        items = storage.resources(src)
+        token, digests, risks, selected = preview.inspect_skill(src, items)
         if action == "apply":
             check(req, token)
             check_destination(req, dst)
-            storage.copy_skill(src, dst, items)
+            if risks and req.get("acceptRisk") is not True:
+                raise ValueError(tr("请先确认 Skill 原文件风险。"))
+            storage.copy_skill(src, dst, items, digests)
             return dict(saved=str(dst))
         return dict(status=status, **({"token": token} if status == "ready" else {}),
                     browseToken=token, block=reason or None, destination=str(dst),
                     resources=[dict(path=str(p), bytes=s.st_size) for p, s in items if stat.S_ISREG(s.st_mode)],
-                    **preview.read(src, items, "SKILL.md"))
+                    risks=risks, **selected)
     except (ValueError, OSError) as e:
         if action == "preview":
             reason = file_error(e) if isinstance(e, OSError) else str(e)
@@ -240,18 +245,19 @@ def run(req):
         return skill(req, storage.clean(raw), storage.clean(req["target"]))
     src = storage.clean(req["path"])
     root = storage.clean(req["target"])
-    token = fingerprint(src)
+    revision = fingerprint(src)
     chat = history.read(src, inspect_approvals=cmd == "preview")
-    if token != fingerprint(src):
+    token = revision + ":" + chat.digest
+    if revision != fingerprint(src):
         raise Stale(tr("会话仍在写入，请等客户端停止回复后再试。"))
     if chat.approvals is not None:
         date = next((t for t in (titles.timestamp(c["timestamp"]) for c in reversed(chat.approvals)) if t), 0)
-        return dict(token=token, source="codex", status="approval", date=date, approvals=chat.approvals)
+        return dict(token=token, revision=revision, source="codex", status="approval", date=date, approvals=chat.approvals)
     if cmd == "preview":
         identity = {}
         if req.get("detectSource") and chat.source == "codex":
             titles.session_header(src, identity)
-        return dict(token=token, source=chat.source, identity=identity, messages=[vars(m) for m in chat.messages],
+        return dict(token=token, revision=revision, source=chat.source, identity=identity, messages=[vars(m) for m in chat.messages],
                     omitted={k: n for k, n in chat.counts.items() if n}, **session_summary(chat, chat.source if req.get("detectSource") else client),
                     media=chat.counts["media"], tools=chat.counts["tool"], redacted=chat.counts["redaction"], cwd=chat.cwd)
     check(req, token)
@@ -273,11 +279,14 @@ def run(req):
     project = Path(req.get("project") or "")
     if not project.is_absolute() or not project.is_dir():
         raise ValueError(tr("请选择已存在的目标工程文件夹。"))
+    storage.check_path(project)
     project = project.resolve(strict=True)
     # Recompute the path with the reviewed ID and timestamp, never trust a supplied filename.
     now = datetime.now(timezone.utc)
     planned_id = None
-    if cmd == "apply" and "approvedPath" in req:
+    if cmd == "apply":
+        if not all(req.get(key) for key in ("approvedPath", "plannedID", "plannedAt")):
+            raise ValueError(tr("目标路径已变化，请重新确认。"))
         planned_id = req.get("plannedID", "")
         now = datetime.fromisoformat(req.get("plannedAt", ""))
     sid, path, rows = native.plan(target, project, root, chat.messages, sid=planned_id, now=now)
@@ -316,8 +325,17 @@ def dispatch(req):
 
 if __name__ == "__main__":
     os.umask(0o077)
+    class DeadlineExceeded(Exception):
+        pass
+
+    def deadline(*_):
+        raise DeadlineExceeded(tr("本地操作超时，请检查文件大小和目录。"))
+
+    signal.signal(signal.SIGALRM, deadline)
+    signal.alarm(110)
     try:
         result = dispatch(json.load(sys.stdin))
-    except (ValueError, OSError, RecursionError, KeyError) as exc:
+    except (ValueError, OSError, RecursionError, KeyError, DeadlineExceeded) as exc:
         result = dict(error=history.CONTROL.sub("�", str(exc)), stale=isinstance(exc, Stale))
+    signal.alarm(0)
     print(json.dumps(result, ensure_ascii=False))

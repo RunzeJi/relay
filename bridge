@@ -16,6 +16,7 @@ import l10n
 from l10n import tr
 import native
 import storage
+import preview
 
 
 def path_arg(s):
@@ -48,6 +49,7 @@ def parser():
         if name == "list":
             p.add_argument("--limit", type=int, default=20, help=tr("最多显示最近 N 条路径"))
         if name == "skills":
+            p.add_argument("--accept-risk", action="store_true", help=tr("确认复制包含脚本、二进制、截断或遮盖内容的原文件"))
             p.add_argument("--name", required=True, help=tr("单个 Skill 文件夹名称"))
             p.add_argument("--source-dir", type=path_arg, help=tr("来源 skills 根目录"))
             p.add_argument("--target-dir", type=path_arg, help=tr("目标 skills 根目录"))
@@ -76,12 +78,15 @@ def skills(a):
     if status != "ready":
         raise ValueError(reason)
     items = storage.inventory(src, dst)
-    print(f"{src} → {dst}")
+    _, digests, risks, _ = preview.inspect_skill(src, items)
+    print(f"{str(src)!r} → {str(dst)!r}")
     for rel, info in items:
-        print(f"  {info.st_size:>10}  {str(rel)!r}")
+        print(f"  {info.st_size:>10}  {str(rel)!r}", ", ".join(risks.get(str(rel), [])))
     print(tr("按原文件复制，含脚本。请审阅内容、凭据、依赖、权限和客户端专属配置。"))
     if a.apply:
-        storage.copy_skill(src, dst, items)
+        if risks and not a.accept_risk:
+            raise ValueError(tr("原文件有风险，核对后加 --accept-risk 才能复制。"))
+        storage.copy_skill(src, dst, items, digests)
         print(tr("已复制，未执行任何 Skill。"))
     else:
         print(tr("预览，未写入。确认后追加 --apply。"))
@@ -103,6 +108,8 @@ def main(a):
     print(f"Source {chat.source} · User {users} · Assistant {len(chat.messages)-users}" if l10n.lang == "en" else f"来源 {chat.source} · 用户 {users} 条 · 助手 {len(chat.messages)-users} 条")
     for note in chat.report():
         print("  " + note)
+    if a.action in ("handoff", "export"):
+        print(tr("导出包含完整可见文本，可能含未遮盖的隐私信息，请在分享前检查。"), file=sys.stderr)
     if a.action == "handoff":
         with storage.output(a.out) as f:
             f.write(handoff.render(chat))
@@ -112,6 +119,7 @@ def main(a):
         raise ValueError(tr("无可迁移文本，请用 handoff 查看遗漏清单"))
     if a.action == "export":
         return dump(a.out, history.export(chat))
+    storage.check_path(a.project)
     project = a.project.resolve(strict=True)
     root = a.home or storage.clean(native.home(a.to))
     sid, dest, rows = native.plan(a.to, project, root, chat.messages)
@@ -131,7 +139,8 @@ def main(a):
     var = "CODEX_HOME" if a.to == "codex" else "CLAUDE_CONFIG_DIR"
     print(tr("会话 ID"), sid)
     print(tr("手动恢复（请先核对历史和工程信任设置）"))
-    print(f"cd {shlex.quote(str(project))} && {var}={shlex.quote(str(root))} {shlex.join(cmd)}")
+    config = "env -u CLAUDE_CONFIG_DIR" if a.to == "claude" and root == Path.home() / ".claude" else f"{var}={shlex.quote(str(root))}"
+    print(f"cd {shlex.quote(str(project))} && {config} {shlex.join(cmd)}")
 
 
 if __name__ == "__main__":

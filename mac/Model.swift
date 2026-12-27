@@ -145,7 +145,9 @@ struct Reply: Decodable {
     var summaries: [SessionSummary]?
     var date: Double?
     var clients: [Installation]?
-    var browseToken: String?
+    var browseToken, revision: String?
+    var risks: [String: [String]]?
+    var needsRiskReview: Bool { risks?.isEmpty == false }
     var truncated, binary: Bool?
     var plannedAt: String?
     var skillProtocol: Int?
@@ -162,9 +164,28 @@ struct Reply: Decodable {
     var tools, media, redacted: Int?
 }
 
-enum Engine {
-    static func call(_ input: Data) throws -> Reply {
-        let process = Process()
+// A single local converter per request. Only reads can be interrupted by the
+// reader; a write always owns its staging cleanup and exclusive publication.
+private final class Converter: @unchecked Sendable {
+    private let process = Process()
+    private let lock = NSLock()
+    private var stopped = false
+
+    func stop() {
+        lock.lock()
+        defer { lock.unlock() }
+        stopped = true
+        if process.isRunning { process.terminate() }
+    }
+
+    private func start() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { throw CancellationError() }
+        try process.run()
+    }
+
+    func call(_ input: Data, readOnly: Bool) throws -> Reply {
         let read = Pipe(), write = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         let resources = Bundle.main.resourceURL!
@@ -174,14 +195,30 @@ enum Engine {
         process.standardInput = write
         process.standardOutput = read
         process.standardError = FileHandle.nullDevice
-        signal(SIGPIPE, SIG_IGN)  // A converter that dies early must surface an error, not end the app.
-        try process.run()
+        signal(SIGPIPE, SIG_IGN)
+        try start()
+        let timeout = DispatchWorkItem { [weak self] in self?.stop() }
+        if readOnly { DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout) }
+        defer {
+            timeout.cancel()
+            try? write.fileHandleForWriting.close()
+            try? read.fileHandleForReading.close()
+            if process.isRunning { stop() }
+            process.waitUntilExit()
+        }
         try write.fileHandleForWriting.write(contentsOf: input)
         try write.fileHandleForWriting.close()
-        let output = read.fileHandleForReading.readDataToEndOfFile()
+        var output = Data()
+        while let chunk = try read.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
+            guard output.count + chunk.count <= 64 * 1024 * 1024 else {
+                throw NSError(domain: "Relay", code: 8, userInfo: [NSLocalizedDescriptionKey: L("预览数据超过 64 MiB，请选择较小的文件。")])
+            }
+            output.append(chunk)
+        }
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             throw NSError(domain: "Relay", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                process.terminationReason == .uncaughtSignal ? L("本地读取超时或中止，请重新加载。") :
                 L("本地转换器启动失败，请检查 /usr/bin/python3 和应用内的资源文件。")])
         }
         return try JSONDecoder().decode(Reply.self, from: output)
@@ -326,6 +363,18 @@ enum Engine {
     @Published var newestFirst = true
     @Published private(set) var indexing = false
     private var indexTask: Task<Void, Never>?
+    private var previewTask: Task<Void, Never>?
+    func stopReading() {
+        guard !blocking, !confirm else { return }
+        if loading {
+            ticket += 1
+            previewTask?.cancel()
+            loading = false
+        } else if indexing {
+            indexTask?.cancel()
+            indexing = false
+        }
+    }
     private var cache = [String: SessionSummary]()
 
     // Only metadata survives a mode switch. Previews and writes always re-read the file.
@@ -705,12 +754,21 @@ enum Engine {
             requestData["items"] = batch.map { ["path": $0.path, "client": $0.client!] }
         }
         if action == "apply" {
+            requestData["acceptRisk"] = skill && (job == nil ? accept : batchAccept)
             requestData["approvedPath"] = job?.destination ?? destination
             requestData["plannedID"] = job != nil ? job?.sid : sessionPlan?.sid
             requestData["plannedAt"] = job != nil ? job?.plannedAt : sessionPlan?.plannedAt
         }
         let data = try JSONSerialization.data(withJSONObject: requestData)
-        let reply = try await Task.detached { try Engine.call(data) }.value
+        let converter = Converter()
+        let readOnly = !["export", "handoff", "apply"].contains(action)
+        let reply = try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            return try await Task.detached { try converter.call(data, readOnly: readOnly) }.value
+        }, onCancel: {
+            if readOnly { converter.stop() }
+        })
+        try Task.checkCancellation()
         if let msg = reply.error {
             throw NSError(domain: "Relay", code: reply.stale == true ? Self.staleCode : 2, userInfo: [NSLocalizedDescriptionKey: msg])
         }
@@ -723,6 +781,7 @@ enum Engine {
     func perform(_ label: String? = nil, readingSessions: Bool = false, _ work: @escaping @MainActor () async throws -> Void) {
         guard !blocking else { return }
         ticket += 1
+        previewTask?.cancel()
         loading = false
         progress = label
         activity = readingSessions ? .readingSessions : .exclusive
@@ -738,7 +797,8 @@ enum Engine {
         ticket += 1
         let mine = ticket
         loading = true
-        Task {
+        previewTask?.cancel()
+        previewTask = Task {
             // While an arrow key is held down, only read the row it stops on.
             if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
             guard mine == ticket else { return }
@@ -767,9 +827,9 @@ enum Engine {
         }
         if !skill, let current, let i = entries.firstIndex(where: { $0.id == current.id }),
            let token = reply.token, let status = reply.status {
-            let info = SessionSummary(path: current.path, client: source, revision: token, status: status, date: reply.date ?? 0)
+            let info = SessionSummary(path: current.path, client: source, revision: reply.revision ?? token, status: status, date: reply.date ?? 0)
             cache[current.id] = info
-            entries[i].revision = token
+            entries[i].revision = info.revision
             if info.date != 0 || reply.approvals == nil { entries[i].date = info.date }
             entries[i].status = status
         }
@@ -849,6 +909,7 @@ enum Engine {
         guard !skill, !blocking, !confirm else { return }
         // Invalidate any earlier preview before it can restore the selection.
         ticket += 1
+        previewTask?.cancel()
         loading = false
         current = nil
         previousSession = nil
@@ -898,7 +959,7 @@ enum Engine {
         current = entry
         preview = nil
         result = nil
-        if entry.managed { ticket += 1; loading = false; preview = Reply(); return }
+        if entry.managed { ticket += 1; previewTask?.cancel(); loading = false; preview = Reply(); return }
         loadPreview(after: settling ? 150_000_000 : 0)
     }
 
@@ -976,10 +1037,10 @@ enum Engine {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = exportName(handoff)
         panel.canCreateDirectories = true
-        panel.message = L("请使用新文件名，Relay 不覆盖已有文件。")
+        panel.message = L("请使用新文件名，Relay 不覆盖已有文件。") + " " + L("导出包含完整可见文本，可能含未遮盖的隐私信息，请在分享前检查。")
         if panel.runModal() == .OK, let url = panel.url {
             perform(L("正在导出…")) {
-                self.result = try await self.retryingStale { try await self.request(handoff ? "handoff" : "export", output: url.path) }
+                self.result = try await self.request(handoff ? "handoff" : "export", output: url.path)
             }
         }
     }
@@ -1065,7 +1126,7 @@ enum Engine {
     }
 
     func apply() {
-        guard batch == nil, possible && !busy && confirm, skill || (sessionPlan != nil && (preview?.partial != true || accept)) else { return }
+        guard batch == nil, possible && !busy && confirm, !skill || preview?.needsRiskReview != true || accept, skill || (sessionPlan != nil && (preview?.partial != true || accept)) else { return }
         confirm = false
         perform(skill ? nil : L("正在导入会话…")) {
             let path = self.current?.id
@@ -1157,6 +1218,7 @@ enum Engine {
                 item.token = reply.token!
                 item.destination = reply.destination!
                 item.files = reply.resources?.count ?? 0
+                item.risks = reply.risks ?? [:]
             }
         } catch { item.state = .skipped(error.localizedDescription) }
     }
@@ -1282,7 +1344,7 @@ enum Engine {
                 let url = folder.appendingPathComponent("rollout-\(n).jsonl")
                 var data = Data()
                 for (i, sample) in messages.enumerated() {
-                    let text = touring ? L(sample) : sample  // Fixtures stay fixed. The tour speaks the reader's language.
+                    let text = (touring || CommandLine.arguments.contains("--verify-docs")) ? L(sample) : sample  // Fixtures stay fixed. The tour speaks the reader's language.
                     let role = i % 2 == 0 ? "user" : "assistant"
                     let message: [String: Any] = ["type": "message", "role": role, "content": text]
                     var row: [String: Any] = ["cwd": "/demo/" + group, "timestamp": "2026-12-01T10:0\(i):00Z"]
@@ -1365,6 +1427,7 @@ enum Engine {
                         "LICENSE": "Example materials for local testing. No external assets are included."
                     ]
                     for (file, text) in files {
+                        if touring && file.hasPrefix("scripts/") { continue }
                         let url = folder.appendingPathComponent(file)
                         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try text.write(to: url, atomically: true, encoding: .utf8)

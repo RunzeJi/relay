@@ -153,6 +153,7 @@ private struct RenderBlock: View {
 
 struct MessageMarkdown: View {
     let value: String
+    @State private var pendingLink: URL?
     static func web(_ url: URL) -> Bool {
         ["https", "http"].contains(url.scheme?.lowercased() ?? "") &&
         url.host?.isEmpty == false && url.user == nil && url.password == nil
@@ -168,7 +169,19 @@ struct MessageMarkdown: View {
                 RenderBlock(block: blocks[i], session: true)
             }
         }
-        .environment(\.openURL, OpenURLAction { Self.web($0) ? .systemAction : .discarded })
+        .environment(\.openURL, OpenURLAction { url in
+            guard Self.web(url) else { return .discarded }
+            pendingLink = url
+            return .handled
+        })
+        .alert(L("在浏览器中打开外部链接？"), isPresented: Binding(
+            get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }
+        ), presenting: pendingLink) { url in
+            Button(L("取消"), role: .cancel) { }
+            Button(L("在浏览器中打开")) { if Self.web(url) { NSWorkspace.shared.open(url) } }
+        } message: { url in
+            Text(verbatim: (url.host ?? "") + "\n" + url.absoluteString)
+        }
         .font(.system(size: 15)).textSelection(.enabled)
     }
 }
