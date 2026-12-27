@@ -1,0 +1,11 @@
+{"type":"session_meta","payload":{"id":"07be5d5a-b8af-4a5f-8c8b-707846e501a5","cwd":"/demo"}}
+{"type":"event_msg","payload":{"type":"task_started"}}
+{"type":"response_item","timestamp":"2025-09-10T09:00:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"BRIDGE_Q1 请修复 src/demo.py 中的日期解析。不要引入依赖。"}]}}
+{"type":"event_msg","payload":{"type":"user_message","message":"BRIDGE_Q1 请修复 src/demo.py 中的日期解析。不要引入依赖。"}}
+{"type":"response_item","payload":{"type":"function_call_output","output":"SYNTHETIC_TOOL_ONLY"}}
+{"type":"response_item","timestamp":"2025-09-10T09:01:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"BRIDGE_A1 已改用标准库，因为只需要日期。"}]}}
+{"type":"event_msg","payload":{"type":"task_complete"}}
+{"type":"event_msg","payload":{"type":"task_started"}}
+{"type":"response_item","timestamp":"2025-09-10T09:02:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"BRIDGE_Q2 测试结果如何？"}]}}
+{"type":"response_item","timestamp":"2025-09-10T09:03:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"BRIDGE_A2 python3 -m unittest 通过。下一步补闰年用例。"}]}}
+{"type":"event_msg","payload":{"type":"task_complete"}}

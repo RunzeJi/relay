@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""双向会话与独立 Skill 迁移 CLI。"""
+import sys
+sys.dont_write_bytecode = True
+import argparse
+import json
+import os
+import shlex
+from pathlib import Path
+
+import handoff
+import history
+import clients
+import discovery
+import l10n
+from l10n import tr
+import native
+import storage
+
+
+def path_arg(s):
+    return storage.clean(s)
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=tr(__doc__), allow_abbrev=False)
+    cli.add_argument("--lang", choices=["zh-Hans", "en"], default="zh-Hans", help="简体中文 / English")
+    sub = cli.add_subparsers(dest="action", required=True)
+    for name, desc in (("list", tr("列出本地会话路径")), ("export", tr("导出可见文本为中间 JSONL")),
+                       ("handoff", tr("导出历史记录为 Markdown")), ("import", tr("预览或写入新会话")),
+                       ("skills", tr("预览或复制一项独立 Skill"))):
+        p = sub.add_parser(name, help=desc, description=desc, allow_abbrev=False)
+        required = name in ("list", "skills")
+        p.add_argument("--from", dest="source", choices=clients.CLIENTS if name == "skills" else list(history.READERS), required=required,
+                       default="auto", help=tr("来源客户端") + ("" if required else tr("，默认自动识别")))
+        if name in ("list", "import"):
+            p.add_argument("--home", type=path_arg, help=tr("客户端数据根目录（import 时指目标端）"))
+        if name in ("export", "handoff", "import"):
+            p.add_argument("input", type=path_arg, help=tr("单个原生或中间 JSONL"))
+        if name in ("export", "handoff"):
+            p.add_argument("-o", "--out", required=True, type=path_arg, help=tr("新文件，禁止覆盖"))
+        if name in ("import", "skills"):
+            p.add_argument("--to", required=True, choices=clients.CLIENTS if name == "skills" else native.WRITERS, help=tr("目标客户端"))
+            p.add_argument("--apply", action="store_true", help=tr("实际写入，默认只预览"))
+        if name == "import":
+            p.add_argument("--project", type=path_arg, required=True, help=tr("已有的目标工程目录"))
+            p.add_argument("--allow-partial", action="store_true", help=tr("接受损坏行、未知结构或断链造成的缺失"))
+        if name == "list":
+            p.add_argument("--limit", type=int, default=20, help=tr("最多显示最近 N 条路径"))
+        if name == "skills":
+            p.add_argument("--name", required=True, help=tr("单个 Skill 文件夹名称"))
+            p.add_argument("--source-dir", type=path_arg, help=tr("来源 skills 根目录"))
+            p.add_argument("--target-dir", type=path_arg, help=tr("目标 skills 根目录"))
+    return cli
+
+
+def dump(out, rows):
+    with storage.output(out) as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+    print(tr("已写入"), shlex.quote(str(out)))
+
+
+def skills(a):
+    if a.source == a.to:
+        raise ValueError(tr("请指定不同客户端"))
+    if not a.name or a.name.startswith(".") or "/" in a.name or "\\" in a.name or history.CONTROL.search(a.name):
+        raise ValueError(tr("需要一个非隐藏的 Skill 目录名"))
+    src = (a.source_dir or clients.primary(a.source, Path.home(), os.environ)) / a.name
+    dst = (a.target_dir or clients.primary(a.to, Path.home(), os.environ)) / a.name
+    storage.guard(src)
+    req = dict(source=a.source, targetClient=a.to, target=str(dst.parent), root=str(src.parent))
+    if not a.target_dir:
+        req["libraryHome"] = str(Path.home())
+    status, reason = discovery.target_library(req).conflict(src, discovery.declared_name(src/"SKILL.md"), dst)
+    if status != "ready":
+        raise ValueError(reason)
+    items = storage.inventory(src, dst)
+    print(f"{src} → {dst}")
+    for rel, info in items:
+        print(f"  {info.st_size:>10}  {str(rel)!r}")
+    print(tr("按原文件复制，含脚本。请审阅内容、凭据、依赖、权限和客户端专属配置。"))
+    if a.apply:
+        storage.copy_skill(src, dst, items)
+        print(tr("已复制，未执行任何 Skill。"))
+    else:
+        print(tr("预览，未写入。确认后追加 --apply。"))
+
+
+def main(a):
+    if a.action == "skills":
+        return skills(a)
+    if a.action == "list":
+        root = a.home or native.home(a.source)
+        paths = sorted(native.files(a.source, root), key=lambda f: f.stat().st_mtime, reverse=True)
+        for path in paths[:max(0, a.limit)]:
+            print(shlex.quote(str(path)))
+        if not paths:
+            print(tr("未找到会话，请核对 --home。"))
+        return
+    chat = history.read(a.input, a.source)
+    users = sum(m.role == "user" for m in chat.messages)
+    print(f"Source {chat.source} · User {users} · Assistant {len(chat.messages)-users}" if l10n.lang == "en" else f"来源 {chat.source} · 用户 {users} 条 · 助手 {len(chat.messages)-users} 条")
+    for note in chat.report():
+        print("  " + note)
+    if a.action == "handoff":
+        with storage.output(a.out) as f:
+            f.write(handoff.render(chat))
+        print(tr("已写入"), shlex.quote(str(a.out)))
+        return
+    if not chat.messages:
+        raise ValueError(tr("无可迁移文本，请用 handoff 查看遗漏清单"))
+    if a.action == "export":
+        return dump(a.out, history.export(chat))
+    project = a.project.resolve(strict=True)
+    root = a.home or storage.clean(native.home(a.to))
+    sid, dest, rows = native.plan(a.to, project, root, chat.messages)
+    storage.fresh(dest)
+    print(tr("目标工程"), shlex.quote(str(project)))
+    print(tr("目标文件"), shlex.quote(str(dest)))
+    partial = any(chat.counts[k] for k in ("invalid", "unknown", "gap", "voice"))
+    if partial and not a.allow_partial:
+        if a.apply:
+            raise ValueError(tr("存在损坏、未知记录或断链。请先核对 handoff，接受缺失需另加 --allow-partial"))
+        print(tr("存在损坏、未知记录或断链。核对 handoff 后还需 --allow-partial。"))
+    if not a.apply:
+        print(tr("预览，未写入。确认后追加 --apply，将重新生成 ID。"))
+        return
+    dump(dest, rows)
+    cmd = ["codex", "resume", sid] if a.to == "codex" else ["claude", "--resume", sid]
+    var = "CODEX_HOME" if a.to == "codex" else "CLAUDE_CONFIG_DIR"
+    print(tr("会话 ID"), sid)
+    print(tr("手动恢复（请先核对历史和工程信任设置）"))
+    print(f"cd {shlex.quote(str(project))} && {var}={shlex.quote(str(root))} {shlex.join(cmd)}")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        pre = argparse.ArgumentParser(add_help=False)
+        pre.add_argument("--lang", default="zh-Hans")
+        l10n.lang = pre.parse_known_args()[0].lang
+        main(parser().parse_args())
+    except (OSError, ValueError, RecursionError) as e:
+        print(tr("错误"), history.CONTROL.sub("�", str(e)), file=sys.stderr)
+        sys.exit(2)

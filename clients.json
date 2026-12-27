@@ -1,0 +1,8 @@
+[
+  {"id":"codex","name":"Codex","symbol":"terminal.fill","env":"CODEX_HOME","roots":[".codex/skills",".agents/skills"],"project":[".agents",".codex"],"commands":["codex"],"data":[".codex","Library/Application Support/com.openai.codex"]},
+  {"id":"claude","name":"Claude Code","symbol":"sun.max.fill","env":"CLAUDE_CONFIG_DIR","roots":[".claude/skills"],"project":[".claude"],"commands":["claude"],"data":[".claude",".local/share/claude"]},
+  {"id":"opencode","name":"OpenCode","symbol":"square.dashed.inset.filled","env":"OPENCODE_CONFIG_DIR","roots":[".config/opencode/skills",".claude/skills",".agents/skills"],"project":[".opencode",".claude",".agents"],"commands":["opencode"],"data":[".opencode",".config/opencode",".local/share/opencode","Library/Application Support/ai.opencode.desktop"]},
+  {"id":"pi","name":"Pi","symbol":"pi","env":"PI_CODING_AGENT_DIR","roots":[".pi/agent/skills",".agents/skills"],"project":[".pi",".agents"],"commands":["pi"],"data":[".pi/agent"]},
+  {"id":"grok","name":"Grok Build","symbol":"circle.slash","env":"","roots":[".cursor/skills",".agents/skills"],"project":[".cursor",".agents"],"commands":["grok-build","grok"],"data":[".cursor/skills","Library/Application Support/Grok Build"]},
+  {"id":"antigravity","name":"Antigravity","symbol":"triangle","env":"","roots":[".gemini/config/skills",".agents/skills",".gemini/antigravity/skills",".gemini/antigravity-cli/skills",".gemini/skills"],"project":[".agents",".agent"],"commands":["agy","antigravity"],"data":[".gemini/antigravity",".gemini/antigravity-cli",".antigravity","Library/Application Support/Antigravity"]}
+]

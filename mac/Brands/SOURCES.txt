@@ -1,0 +1,7 @@
+Lobe Icons, @lobehub/icons-static-png 2.13.0 (MIT, see LICENSE)
+https://github.com/lobehub/lobe-icons
+https://registry.npmjs.org/@lobehub/icons-static-png/-/icons-static-png-2.13.0.tgz
+Unmodified light/{codex-color,claude-color,antigravity-color,opencode,pi,grok}.png
+with -color removed from filenames. Pi geometry checked against https://pi.dev/logo.svg.
+Claude and Grok represent their product families. Product trademarks belong to their owners.
+When installed, matched macOS applications supply their own icons at runtime.

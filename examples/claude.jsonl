@@ -1,0 +1,5 @@
+{"type":"user","uuid":"a","parentUuid":null,"timestamp":"2025-09-10T09:00:00Z","message":{"role":"user","content":"BRIDGE_Q1 请修复 src/demo.py 中的日期解析。不要引入依赖。"}}
+{"type":"assistant","uuid":"b","parentUuid":"a","timestamp":"2025-09-10T09:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"BRIDGE_A1 已改用标准库，因为只需要日期。"},{"type":"tool_use","name":"example","input":{}}]}}
+{"type":"user","uuid":"c","parentUuid":"b","message":{"role":"user","content":[{"type":"tool_result","content":"SYNTHETIC_TOOL_ONLY"}]}}
+{"type":"user","uuid":"d","parentUuid":"c","timestamp":"2025-09-10T09:02:00Z","message":{"role":"user","content":[{"type":"text","text":"BRIDGE_Q2 测试结果如何？"}]}}
+{"type":"assistant","uuid":"e","parentUuid":"d","timestamp":"2025-09-10T09:03:00Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"SYNTHETIC_PRIVATE_ONLY"},{"type":"text","text":"BRIDGE_A2 python3 -m unittest 通过。下一步补闰年用例。"}]}}
