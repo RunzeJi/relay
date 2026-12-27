@@ -60,17 +60,15 @@ open Relay.app
 
 The converter uses the Python standard library. Optional screenshot tests use Pillow. On first launch, Relay walks you through the whole flow with sample data.
 
-### Optional troubleshooting for a verified download
+### Downloaded app
 
-Prefer a trusted source build. For a downloaded copy, try opening it normally and follow [Apple’s safe opening guidance](https://support.apple.com/en-us/102445), including the options in System Settings → Privacy & Security. **Stop if macOS reports malware, damage, tampering or an invalid signature.** The command below cannot fix those warnings.
-
-Only consider this if you personally verified both the publisher and file integrity through an independent trusted channel (for example, an authenticated signature or checksum), confirmed this exact app path is not a symlink, and understand that removing the quarantine flag weakens download protection for this copy. If you cannot verify it, do not proceed.
+Relay isn't notarized by Apple, so macOS blocks downloaded copies. Remove the download flag once:
 
 ```sh
-sudo xattr -dr com.apple.quarantine "/Applications/Relay.app"
+sudo xattr -dr com.apple.quarantine /Applications/Relay.app
 ```
 
-This uses administrator privileges and recursively removes the quarantine flag from this specific app bundle and its contents. Review the whole bundle first. Do not use it on a symlink, another directory, or a wildcard path. If it fails, build from trusted source instead.
+Open Relay.
 
 ## Supported tools
 

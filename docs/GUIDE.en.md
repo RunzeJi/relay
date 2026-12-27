@@ -86,7 +86,7 @@ Relay reads `~/.codex` and `~/.claude` by default. Change them in Settings.
 - Session and skill sources must be regular, unlinked files. Avoid symbolic links and changing the source or destination during transfer. Path checks and exclusive publication reduce accidental overwrites but do not isolate malicious local processes. Different project names can normalize to the same Claude folder. Verify the path in the review.
 - Build only trusted source with local Apple tools. The application is not notarized. For disclosure and data handling see [SECURITY.md](../SECURITY.md).
 
-Prefer a source build and normal macOS security checks. For a specific download whose source and integrity you independently verified, see [optional troubleshooting](../README.md#optional-troubleshooting-for-a-verified-download). That optional step uses administrator privileges recursively inside the specified bundle. Stop on malware, invalid-signature or tampering warnings.
+See [Downloaded app](../README.md#downloaded-app).
 
 ## Command line
 
