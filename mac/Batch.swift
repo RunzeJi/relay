@@ -3,16 +3,17 @@ import SwiftUI
 struct BatchItem: Identifiable {
     enum State: Equatable { case ready, needsProject, copied, skipped(String), failed(String) }
     let entry: Entry
+    let target: String
     var token = "", destination = ""
     var files = 0
     var risks = [String: [String]]()
     // Sessions only.
-    var project = "", messages = 0
+    var project = "", original = "", messages = 0
     var partial = false, lossy = false
     var sid, plannedAt, resume: String?
     var state = State.ready
     var id: String { entry.id }
-    init(entry: Entry) { self.entry = entry }
+    init(entry: Entry, target: String) { self.entry = entry; self.target = target }
 }
 
 struct Batch {
@@ -45,7 +46,7 @@ private struct BatchRow: View {
             if done { return ("minus.circle", .muted, idle) }
             if !batch.sessions { return ("doc.on.doc", .accent, String(item.files) + L(" 个文件")) }
             return ("bubble.left.and.bubble.right", .accent, String(item.messages) + L(" 条可见消息") + (item.lossy ? " · " + L("部分内容无法迁移") : ""))
-        case .needsProject: return done ? ("minus.circle", .muted, idle) : ("folder.badge.questionmark", .orange, L("找不到原工程，请选择工程"))
+        case .needsProject: return done ? ("minus.circle", .muted, idle) : ("folder.badge.questionmark", .orange, item.original.isEmpty ? L("没有记录原工程，请选择工程") : L("原工程已不存在，请选择工程") + "\n" + m.shortPath(item.original))
         case .copied: return ("checkmark.circle.fill", .green, batch.sessions ? L("已导入") : L("已复制"))
         case .skipped(let reason): return ("minus.circle", .orange, m.shortPath(reason))
         case .failed(let reason): return ("xmark.circle.fill", .red, m.shortPath(reason))
@@ -60,7 +61,7 @@ private struct BatchRow: View {
                     if batch.sessions, let client = item.entry.client {
                         AgentMark(id: client, size: 15)
                         Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                        AgentMark(id: client == "codex" ? "claude" : "codex", size: 15)
+                        AgentMark(id: item.target, size: 15)
                     }
                     Text(verbatim: item.entry.title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
                 }
@@ -173,7 +174,7 @@ struct BatchReview: View {
                     case .done:
                         if batch.copied > 0 {
                             Button(L("在 Finder 中显示")) {
-                                NSWorkspace.shared.activateFileViewerSelecting(batch.items.filter { $0.state == .copied }.map { URL(fileURLWithPath: $0.destination) })
+                                Library.reveal(batch.items.filter { $0.state == .copied }.map(\.destination))
                             }
                         }
                         Button(L("完成")) { m.confirm = false }.buttonStyle(.borderedProminent)

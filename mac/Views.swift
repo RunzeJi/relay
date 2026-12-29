@@ -53,6 +53,8 @@ struct Bubble: View {
     let toggle: () -> Void
     let transcript: Bool
     let toggleTranscript: () -> Void
+    let thought: Bool
+    let toggleThought: () -> Void
     var user: Bool { message.role == "user" }
     @State private var hovering = false
 
@@ -63,6 +65,7 @@ struct Bubble: View {
             if user { Spacer(minLength: 40) }
             VStack(alignment: .leading, spacing: 10) {
                 if message.voice != nil { VoiceBadge() }
+                if let thinking = message.thinking { ThinkingNote(text: thinking, expanded: thought, toggle: toggleThought) }
                 let full = message.voice?.request ?? message.text
                 if !full.isEmpty {
                     MessageMarkdown(value: expanded ? full : (message.excerpt ?? full))
@@ -219,7 +222,7 @@ struct SessionDetail: View {
                 HStack(spacing: 9) {
                     AgentMark(id: source.id, size: 26)
                     Text(verbatim: item.title).font(.system(size: 21, weight: .semibold)).lineLimit(1)
-                        .truncationMode(.middle).help(item.title)
+                        .truncationMode(.middle).help(item.title + "\n" + m.shortPath(item.path))
                 }.accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: source.name + " · " + item.title))
                     .accessibilityAddTraits(.isHeader)
@@ -234,14 +237,12 @@ struct SessionDetail: View {
                             Text(verbatim: path).lineLimit(1).truncationMode(.middle).help(path)
                         }
                     } else {
-                        Image(systemName: "folder")
-                        Text(verbatim: item.section).lineLimit(1).truncationMode(.middle)
+                        origin
                     }
                     Text("·")
                     Text(String(messages.count) + L(" 条可见消息")).fixedSize()
                 }.font(.callout).foregroundStyle(.secondary)
             }.padding(.horizontal, 26).frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-                .help(item.path)
             if warning {
                 banner
                 Divider()
@@ -258,7 +259,8 @@ struct SessionDetail: View {
                             ForEach(messages.indices, id: \.self) { i in
                                 Bubble(message: messages[i], client: source.name,
                                        expanded: m.expandedMessages.contains(i), toggle: { m.toggleMessage(i) },
-                                       transcript: m.expandedTranscripts.contains(i), toggleTranscript: { m.toggleTranscript(i) })
+                                       transcript: m.expandedTranscripts.contains(i), toggleTranscript: { m.toggleTranscript(i) },
+                                       thought: m.expandedThoughts.contains(i), toggleThought: { m.toggleThought(i) })
                             }
                         }.padding(.horizontal, 28).padding(.vertical, 23)
                     }.id(item.id)
@@ -280,6 +282,21 @@ struct SessionDetail: View {
                 }.padding(.horizontal, 22).frame(minHeight: 60).background(Color.fileSurface)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // The folder the session was recorded in, even when it no longer exists.
+    @ViewBuilder private var origin: some View {
+        if let cwd = data.cwd, !cwd.isEmpty {
+            HStack(spacing: 7) {
+                Image(systemName: m.folderMissing ? "folder.badge.questionmark" : "folder")
+                Text(verbatim: m.shortPath(cwd)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                if m.folderMissing { Text(L("文件夹已不存在")).fixedSize() }
+            }.foregroundStyle(m.folderMissing ? Color.orange : Color.muted)
+                .help(L("会话原来的工程文件夹") + "\n" + m.shortPath(cwd))
+        } else {
+            Image(systemName: "folder")
+            Text(verbatim: item.section).lineLimit(1).truncationMode(.middle)
+        }
     }
 
     private var mismatch: Bool { data.source != m.source && data.source != "auto" }
@@ -331,7 +348,7 @@ struct Receipt: View {
             Text(data.sid ?? m.shortPath(data.saved ?? "")).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
             HStack {
                 Button(L("在 Finder 中显示")) {
-                    if let saved = data.saved { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: saved)]) }
+                    if let saved = data.saved { Library.reveal([saved]) }
                 }
                 Spacer()
                 // Resuming is the next step after an import. Otherwise there is nothing left to do.
@@ -368,6 +385,39 @@ private struct TransferEndpoint: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled).help(path)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(15)
+    }
+}
+
+// Shown before the system file panel, so the user knows what is being asked and why.
+struct MissingFolder: View {
+    @EnvironmentObject var m: Library
+    var body: some View {
+        let cwd = m.preview?.cwd ?? ""
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 13) {
+                Image(systemName: "folder.badge.questionmark").font(.system(size: 27)).foregroundStyle(.orange)
+                Text(cwd.isEmpty ? L("为这段会话选择工程文件夹") : L("找不到原来的工程文件夹")).font(.title2.bold())
+            }
+            if !cwd.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("原来的位置")).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(verbatim: m.shortPath(cwd)).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.fileSurface, in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.gray.opacity(0.22)))
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                Text(cwd.isEmpty ? L("这段会话没有记录它在哪个文件夹里进行。") : L("它可能被移动、改名或删除了，也可能在没有连接的硬盘上。"))
+                Text(verbatim: m.to + L(" 需要在一个文件夹里继续这段会话，之后的文件读写都会在那里进行。请选择项目现在的位置，或任意一个你想用的文件夹。"))
+                Text(L("对话内容不受影响，选好后还会再让你确认一次。")).foregroundStyle(.secondary)
+            }.lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(L("取消")) { m.askFolder = false }.keyboardShortcut(.cancelAction)
+                Button(L("选择文件夹…")) { m.chooseMissingFolder() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }.controlSize(.large)
+        }.padding(25).frame(width: 500).background(Color(nsColor: .windowBackgroundColor))
     }
 }
 

@@ -38,6 +38,8 @@ struct RelaySettings: View {
                 directory("codex")
                 Divider().padding(.horizontal, 16)
                 directory("claude")
+                Divider().padding(.horizontal, 16)
+                directory(LibraryPreferences.openCode)
             }
             .background(Color.editorSurface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
@@ -52,9 +54,11 @@ struct RelaySettings: View {
     private func directory(_ client: String) -> some View {
         let path = m.baseDirectory(client)
         let custom = m.roots[client] != nil
+        let sessionsOnly = client == LibraryPreferences.openCode
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
-                Client(name: Harness.spec(client).name)
+                Client(name: Harness.spec(sessionsOnly ? "opencode" : client).name)
+                if sessionsOnly { Text(L("仅会话")).font(.callout).foregroundStyle(.secondary) }
                 Spacer()
                 Button(L("恢复默认")) { m.setLibrary(client, path: nil) }
                     .disabled(!custom)

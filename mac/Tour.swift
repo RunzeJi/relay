@@ -8,7 +8,7 @@ enum TourStage: Int {
     @MainActor func text(_ m: Library) -> (title: String, body: String) {
         switch self {
         case .pick: return (L("选一段会话"), L("点一下就能预览。这些都是示例，放心点。"))
-        case .bring: return (L("把它带过去"), L("内容就在这里。点按钮，准备在另一个工具里继续。会话目前支持 Codex 和 Claude Code。"))
+        case .bring: return (L("把它带过去"), L("内容就在这里。点按钮，准备在另一个工具里继续。顶部可以更换目标。"))
         case .confirm: return (L("看一眼，再确认"), L("从哪里来、到哪里去、在哪个工程里继续，都写在上面。原来的会话不会改动。"))
         case .resume: return (L("接着聊"), L("复制这条命令，到终端里运行，就能继续刚才的对话。"))
         case .openSkills: return (L("Skills 也能带走"), L("切换到这一页看看。"))

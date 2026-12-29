@@ -3,7 +3,6 @@ import json
 from datetime import datetime, timezone
 import os
 from pathlib import Path
-import shlex
 import stat
 import signal
 import sys
@@ -17,6 +16,7 @@ import history
 import l10n
 from l10n import tr
 import native
+import opencode
 import storage
 import titles
 
@@ -26,6 +26,8 @@ class Stale(ValueError):
 
 
 def fingerprint(path):
+    if opencode.split(path):
+        return opencode.revision(path)
     info = path.stat()
     return str(storage.signature(info))
 
@@ -56,6 +58,8 @@ def title(path):
 
 
 def index(client, root):
+    if client == "opencode":
+        return dict(entries=opencode.index(root))
     files, result, canonical = [], [], {}
     for path in native.files(client, root):
         details = dict(recordType="main" if client == "claude" else "unknown")
@@ -216,15 +220,29 @@ def check(req, token):
 def run(req):
     l10n.lang = req.get("language", "zh-Hans")
     cmd, client = req["action"], req["source"]
-    target = "claude" if client == "codex" else "codex"
+    target = req.get("targetClient") or ("claude" if client == "codex" else "codex")
     if not req["skill"] and client not in native.WRITERS:
         raise ValueError(tr("此客户端仅支持 Skill"))
+    if cmd in ("plan", "apply") and not req["skill"] and (target == client or target not in native.WRITERS):
+        raise ValueError(tr("请指定不同客户端"))
     if cmd == "summaries" and not req["skill"]:
         return summaries(req["items"])
     if cmd == "index":
-        result = discovery.index(req) if req["skill"] else index(client, storage.clean(req["root"]))
-        if not req["skill"] and req.get("combined"):
-            result["entries"].extend(index(target, storage.clean(req["target"]))["entries"])
+        if req["skill"]:
+            result = discovery.index(req)
+        else:
+            roots = {client: req["root"]}
+            if req.get("combined"):
+                roots.update(req.get("roots") or {target: req["target"]})
+            result = dict(entries=[])
+            for name, root in roots.items():
+                try:
+                    result["entries"].extend(index(name, storage.clean(root))["entries"])
+                except (ValueError, OSError) as exc:
+                    # One unreadable library must not hide the others.
+                    if len(roots) == 1:
+                        raise
+                    result["warning"] = session_error(exc) if isinstance(exc, OSError) else str(exc)
         if req.get("detect"):
             home = storage.clean(req["libraryHome"])
             apps = [home / "Applications"]
@@ -289,20 +307,15 @@ def run(req):
             raise ValueError(tr("目标路径已变化，请重新确认。"))
         planned_id = req.get("plannedID", "")
         now = datetime.fromisoformat(req.get("plannedAt", ""))
-    sid, path, rows = native.plan(target, project, root, chat.messages, sid=planned_id, now=now)
-    var = "CLAUDE_CONFIG_DIR" if target == "claude" else "CODEX_HOME"
-    args = ["claude", "--resume", sid] if target == "claude" else ["codex", "resume", sid]
-    # Explicit CLAUDE_CONFIG_DIR also relocates ~/.claude.json, even for ~/.claude.
-    config = "env -u CLAUDE_CONFIG_DIR" if target == "claude" and root == Path.home() / ".claude" else f"{var}={shlex.quote(str(root))}"
-    resume = f"cd {shlex.quote(str(project))} && {config} {shlex.join(args)}"
+    sid, path, rows = native.plan(target, project, root, chat.messages, sid=planned_id, now=now,
+                                  source=client, title=titles.clean(req.get("title")))
+    program = lambda: opencode.binary(storage.clean(req["libraryHome"]), req.get("search", []))
     if cmd == "plan":
-        storage.fresh(path)
+        native.ready(target, root, path, program)
         return dict(destination=str(path), sid=sid, plannedAt=now.isoformat())
     check_destination(req, path)
-    with storage.output(path) as f:
-        for row in rows:
-            print(json.dumps(row, ensure_ascii=False), file=f)
-    return dict(saved=str(path), sid=sid, resume=resume)
+    native.write(target, root, path, rows, project, program)
+    return dict(saved=str(path), sid=sid, resume=native.resume(target, root, sid, project))
 
 
 def dispatch(req):

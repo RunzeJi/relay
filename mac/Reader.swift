@@ -437,7 +437,7 @@ struct RelayWorkspace: View {
                 ContentUnavailableView {
                     Label(L("选择一段会话"), systemImage: "bubble.left.and.bubble.right")
                 } description: {
-                    Text(L("选择会话后自动匹配目标客户端。"))
+                    Text(L("选择会话后，可在顶部更换要迁移到的客户端。"))
                 } actions: {
                     Button(L("打开 JSONL 文件…")) { m.openFile() }.disabled(m.demo)
                 }

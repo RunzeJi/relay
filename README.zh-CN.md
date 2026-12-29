@@ -26,11 +26,11 @@ Relay 把对话和 Skills 从一个工具搬到另一个。选中，确认，继
 
 ## 功能
 
-- **接着聊**：把 Codex 的会话导入 Claude Code，或者反过来。导入后复制一条命令，就能在终端里继续。
+- **接着聊**：会话可以在 Codex、Claude Code 和 OpenCode 之间任意迁移。导入后复制一条命令，就能在终端里继续。
 - **一次搬多个**：勾选多段会话或多个 Skills，一次确认，逐个处理。某一项失败不影响其他项。
 - **六个工具共享 Skills**：复制前可预览文本并核对标记文件，已有的同名 Skill 不会被覆盖。
 - **先看清楚，再动手**：确认窗口写明从哪来、到哪去。有内容带不走时会直接提示。
-- **找得到**：两边的会话放在同一个列表里，可以搜索、筛选和排序，子任务像 Finder 文件夹一样展开。
+- **找得到**：三个工具的会话放在同一个列表里，可以搜索、筛选和排序，子任务像 Finder 文件夹一样展开。
 - **随时导出**：把历史记录存成 Markdown。
 - **原生 Mac 应用**：SwiftUI 编写，支持深色模式、键盘操作和中英文界面。
 
@@ -76,7 +76,7 @@ sudo xattr -dr com.apple.quarantine /Applications/Relay.app
 | --- | :---: | :---: |
 | Codex | ✅ | ✅ |
 | Claude Code | ✅ | ✅ |
-| OpenCode | 即将支持 | ✅ |
+| OpenCode | ✅ | ✅ |
 | Pi | 即将支持 | ✅ |
 | Grok Build | 即将支持 | ✅ |
 | Antigravity | 即将支持 | ✅ |
@@ -91,6 +91,8 @@ sudo xattr -dr com.apple.quarantine /Applications/Relay.app
 | 语音模式的文字 | 隐藏推理、登录状态和权限 |
 
 各家工具的调用格式互不相同，硬搬过去可能让新会话打不开，所以 Relay 只搬对话文字。
+
+导入 OpenCode 需要 OpenCode 2 或更新版本。
 
 ## 隐私与安全
 

@@ -92,7 +92,7 @@ def command_match(client, binary, home):
             return True
         if client == "codex" and "/.codex/packages/standalone/" in loc:
             return True
-        if client == "opencode" and real == home / ".opencode/bin/opencode":
+        if client == "opencode" and real == home.resolve() / ".opencode/bin/opencode":
             return True
         return any(marker in loc for marker in ("/Cellar/" + client + "/", "/Caskroom/" + client + "/"))
     except (OSError, RuntimeError):

@@ -69,8 +69,9 @@ struct Message: Decodable {
     let line: Int
     let excerpt: String?
     let voice: VoiceNote?
+    let thinking: String?
 
-    private enum CodingKeys: CodingKey { case role, text, timestamp, line }
+    private enum CodingKeys: CodingKey { case role, text, timestamp, line, thinking }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -78,6 +79,8 @@ struct Message: Decodable {
         text = try fields.decode(String.self, forKey: .text)
         timestamp = try fields.decode(String.self, forKey: .timestamp)
         line = try fields.decode(Int.self, forKey: .line)
+        let thought = try fields.decodeIfPresent(String.self, forKey: .thinking) ?? ""
+        thinking = thought.isEmpty ? nil : thought
         voice = role == "user" ? VoiceNote(text) : nil
         excerpt = Self.collapsedText(voice?.request ?? text)
     }
@@ -118,6 +121,7 @@ struct Harness: Decodable, Identifiable {
     let roots: [String]
     static let all = try! JSONDecoder().decode([Harness].self, from:
         Data(contentsOf: Bundle.main.url(forResource: "clients", withExtension: "json")!))
+    static let sessions = ["codex", "claude", "opencode"]
     static func spec(_ id: String) -> Harness { all.first { $0.id == id }! }
 }
 
@@ -157,7 +161,7 @@ struct Reply: Decodable {
     var messages: [Message]?
     var omitted: [String: Int]?
     var resources: [Resource]?
-    var source, token, block, doc, destination, saved, resume, sid, error: String?
+    var warning, source, token, block, doc, destination, saved, resume, sid, error: String?
     var cwd: String?
     var stale: Bool?
     var partial: Bool?
@@ -418,13 +422,18 @@ private final class Converter: @unchecked Sendable {
         }
     }
     @Published var current: Entry? {
-        didSet { expandedMessages.removeAll(); expandedTranscripts.removeAll() }
+        didSet { expandedMessages.removeAll(); expandedTranscripts.removeAll(); expandedThoughts.removeAll() }
     }
     @Published private(set) var expandedMessages = Set<Int>()
 
     @Published private(set) var expandedTranscripts = Set<Int>()
     func toggleTranscript(_ index: Int) {
         if !expandedTranscripts.insert(index).inserted { expandedTranscripts.remove(index) }
+    }
+
+    @Published private(set) var expandedThoughts = Set<Int>()
+    func toggleThought(_ index: Int) {
+        if !expandedThoughts.insert(index).inserted { expandedThoughts.remove(index) }
     }
 
     func toggleMessage(_ index: Int) {
@@ -460,7 +469,7 @@ private final class Converter: @unchecked Sendable {
     private enum Activity { case readingSessions, exclusive }
     @Published private var activity: Activity?
     var blocking: Bool { activity != nil }
-    var filtersLocked: Bool { activity == .exclusive || confirm || error != nil }
+    var filtersLocked: Bool { activity == .exclusive || confirm || askFolder || error != nil }
     @Published private(set) var loading = false
     private var ticket = 0
     var busy: Bool { blocking || loading }
@@ -470,6 +479,7 @@ private final class Converter: @unchecked Sendable {
     @Published var progress: String?
     @Published var error: String?
     @Published var confirm = false
+    @Published var askFolder = false
     @Published var accept = false
     @Published var destination = ""
     private var sessionPlan: Reply?
@@ -481,10 +491,14 @@ private final class Converter: @unchecked Sendable {
         if !demo { roots = preferences.read() }
     }
 
-    var settingsLocked: Bool { blocking || confirm || error != nil }
+    var settingsLocked: Bool { blocking || confirm || askFolder || error != nil }
 
     func baseDirectory(_ client: String) -> String {
-        roots[client] ?? (demo ? nil : configuredBase(client)) ?? (libraryHome + "/." + client)
+        if client == LibraryPreferences.openCode {
+            let data = demo ? nil : ProcessInfo.processInfo.environment["XDG_DATA_HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil }
+            return roots[client] ?? (data ?? libraryHome + "/.local/share") + "/opencode"
+        }
+        return roots[client] ?? (demo ? nil : configuredBase(client)) ?? (libraryHome + "/." + client)
     }
 
     func chooseLibrary(_ client: String) {
@@ -495,7 +509,8 @@ private final class Converter: @unchecked Sendable {
         panel.canCreateDirectories = true
         panel.showsHiddenFiles = true
         panel.prompt = L("选择目录")
-        panel.message = Harness.spec(client).name + " · " + L("选择客户端数据根目录，如 .codex 或 .claude")
+        panel.message = client == LibraryPreferences.openCode ? "OpenCode · " + L("选择包含 opencode.db 的数据目录") :
+            Harness.spec(client).name + " · " + L("选择客户端数据根目录，如 .codex 或 .claude")
         let start = baseDirectory(client)
         if Self.isFolder(start) { panel.directoryURL = URL(fileURLWithPath: start) }
         if panel.runModal() == .OK, let url = panel.url {
@@ -504,7 +519,7 @@ private final class Converter: @unchecked Sendable {
     }
 
     func setLibrary(_ client: String, path: String?) {
-        guard LibraryPreferences.clients.contains(client), !settingsLocked, roots[client] != path else { return }
+        guard LibraryPreferences.saved.contains(client), !settingsLocked, roots[client] != path else { return }
         if let path {
             guard Self.isFolder(path), !demo || path.hasPrefix(sandbox.path + "/") else { return }
         }
@@ -512,7 +527,7 @@ private final class Converter: @unchecked Sendable {
         // A previous Skills-only override must not win over a newly chosen base.
         roots[client + ".skills"] = nil
         if !demo { preferences.save(roots) }
-        opened.removeAll { $0.source == client }
+        opened.removeAll { $0.source == client.components(separatedBy: ".")[0] }
         sessionProjects.removeAll()
         collapseThreads()
         previousSession = nil
@@ -544,11 +559,37 @@ private final class Converter: @unchecked Sendable {
     private var previousSession: String?
     private var previousSkill: String?
     private var skillPair: (String, String)?
-    var target: String { (skill ? destinationClient : nil) ?? (source == "codex" ? "claude" : "codex") }
+    var target: String { skill ? destinationClient ?? Self.defaultTarget(source) : sessionTarget(source) }
+
+    // MARK: Where sessions go. Each source remembers its own destination.
+    static func defaultTarget(_ source: String) -> String { source == "claude" ? "codex" : "claude" }
+    @Published private var sessionTargets = UserDefaults.standard.dictionary(forKey: "RelaySessionTargets") as? [String: String] ?? [:]
+    @Published private var demoTargets = [String: String]()
+    func sessionTarget(_ source: String) -> String {
+        if let choice = (demo ? demoTargets : sessionTargets)[source], choice != source, Harness.sessions.contains(choice) { return choice }
+        return Self.defaultTarget(source)
+    }
+    // The checked sessions, or the one being read.
+    var routeSources: [String] {
+        let used = Set(chosen.compactMap(\.client))
+        return used.isEmpty ? [source] : Harness.sessions.filter(used.contains)
+    }
+    var routeTarget: String? {
+        let targets = Set(routeSources.map(sessionTarget))
+        return targets.count == 1 ? targets.first : nil
+    }
+    var routeChoices: [String] { Harness.sessions.filter { !routeSources.contains($0) } }
+    func setSessionTarget(_ client: String) {
+        guard !skill, !blocking, !confirm, routeChoices.contains(client) else { return }
+        for source in routeSources {
+            if demo { demoTargets[source] = client } else { sessionTargets[source] = client }
+        }
+        if !demo { UserDefaults.standard.set(sessionTargets, forKey: "RelaySessionTargets") }
+    }
     var files: [Resource] { (preview?.resources ?? []).filter { $0.path != "SKILL.md" } }
     var availableClients: [Installation] {
         if skill { return installations }
-        return ["codex", "claude"].map { id in
+        return routeChoices.map { id in
             clientState(id) ?? Installation(id: id, state: "missing", evidence: "")
         }
     }
@@ -575,7 +616,10 @@ private final class Converter: @unchecked Sendable {
 
     func changePair(_ from: String, _ to: String) {
         guard !blocking && from != to else { return }
-        if !skill && Set([from, to]) != Set(["codex", "claude"]) { return }
+        if !skill {
+            guard Harness.sessions.contains(from), Harness.sessions.contains(to) else { return }
+            if demo { demoTargets[from] = to } else { sessionTargets[from] = to }
+        }
         // Correcting only the destination keeps the checked Skills, search and filter.
         let sameSource = skill && source == from
         source = from
@@ -606,8 +650,8 @@ private final class Converter: @unchecked Sendable {
             return L("复制此 Skill 到 ") + to
         }
         if !chosen.isEmpty {
-            guard let client = chosenSource else { return L("导入选中的 ") + String(chosen.count) + L(" 个会话") }
-            return L("导入选中的 ") + String(chosen.count) + L(" 个到 ") + Harness.spec(client == "codex" ? "claude" : "codex").name
+            guard let client = routeTarget else { return L("导入选中的 ") + String(chosen.count) + L(" 个会话") }
+            return L("导入选中的 ") + String(chosen.count) + L(" 个到 ") + Harness.spec(client).name
         }
         guard current != nil, !hiddenSession else { return L("导入会话") }
         return L("导入会话到 ") + to
@@ -676,7 +720,10 @@ private final class Converter: @unchecked Sendable {
 
     func shortPath(_ path: String) -> String {
         var path = path
-        if demo { path = path.replacingOccurrences(of: sandbox.path, with: "~") }
+        if demo {
+            path = path.replacingOccurrences(of: sandbox.path, with: "~")
+            if path.hasPrefix("/demo/") { path = "~" + path.dropFirst(5) }
+        }
         if !demo && path.hasPrefix(NSHomeDirectory() + "/") {
             path = "~" + path.dropFirst(NSHomeDirectory().count)
         }
@@ -712,6 +759,7 @@ private final class Converter: @unchecked Sendable {
     }
 
     func root(_ client: String) -> String {
+        if client == "opencode" && !skill { return baseDirectory(LibraryPreferences.openCode) }
         if LibraryPreferences.clients.contains(client) {
             if skill, let custom = roots[client + ".skills"] { return custom }
             return baseDirectory(client) + (skill ? "/skills" : "")
@@ -729,14 +777,14 @@ private final class Converter: @unchecked Sendable {
         // A batch item carries its own direction, project, reviewed token and destination.
         let subject = job?.entry ?? current
         let source = job?.entry.client ?? self.source
-        let target = skill ? self.target : source == "codex" ? "claude" : "codex"
+        let target = skill ? self.target : job?.target ?? sessionTarget(source)
         let accepted = job.map { $0.partial && batchAccept } ?? accept
         if skill && action != "index" && subject?.managed != false {
             if action == "preview" { return Reply(status: "managed") }
             throw NSError(domain: "Relay", code: 3, userInfo: [NSLocalizedDescriptionKey: L("客户端管理，不参与复制")])
         }
         let detect = action == "index" && installations.isEmpty
-        let search = !demo && detect ? (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":") + ["/opt/homebrew/bin", "/usr/local/bin"] : []
+        let search = !demo && (detect || !skill && target == "opencode") ? (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":") + ["/opt/homebrew/bin", "/usr/local/bin"] : []
         var requestData: [String: Any] = [
             "detect": detect, "search": search, "demo": demo, "targetClient": target, "relative": output,
             "skillProtocol": 2, "status": subject?.status ?? "", "action": action, "skill": skill, "source": source, "root": root(source), "language": Strings.lang,
@@ -745,10 +793,15 @@ private final class Converter: @unchecked Sendable {
             "token": job?.token ?? (action == "resource" ? preview?.browseToken : preview?.token) ?? "", "output": output, "accept": accepted
         ]
         if skill { requestData["customBases"] = LibraryPreferences.clients.filter { roots[$0] != nil } }
-        if (action == "plan" || action == "apply"), let custom = roots[target], !Self.isFolder(custom) {
+        if (action == "plan" || action == "apply"), let custom = roots[!skill && target == "opencode" ? LibraryPreferences.openCode : target], !Self.isFolder(custom) {
             throw NSError(domain: "Relay", code: 7, userInfo: [NSLocalizedDescriptionKey: L("目标根目录不可用，请在设置中重新选择。")])
         }
-        if action == "index" && !skill { requestData["combined"] = true }
+        if action == "index" && !skill {
+            requestData["combined"] = true
+            requestData["roots"] = Dictionary(uniqueKeysWithValues: Harness.sessions.map { ($0, root($0)) })
+        }
+        // A name made from the file name says nothing, so let the converter pick the first request.
+        if !skill, let subject, !subject.path.contains(subject.title) { requestData["title"] = subject.title }
         if action == "preview" && !skill && subject?.client == nil { requestData["detectSource"] = true }
         if action == "summaries" {
             requestData["items"] = batch.map { ["path": $0.path, "client": $0.client!] }
@@ -875,6 +928,7 @@ private final class Converter: @unchecked Sendable {
             }
         }
         if !skill, let client = current?.client { source = client }
+        if let warning = index.warning, !confirm { error = warning }
         defer { if !skill { summarize() } }
         preview = nil
         if current?.managed == true { preview = Reply() }
@@ -924,7 +978,7 @@ private final class Converter: @unchecked Sendable {
     @Published private(set) var scrollRequests = 0
 
     @discardableResult func moveSelection(_ step: Int, repeating: Bool = false) -> Bool {
-        guard !blocking, !confirm, !guide, !touring, error == nil, openedPicker == nil else { return false }
+        guard !blocking, !confirm, !askFolder, !guide, !touring, error == nil, openedPicker == nil else { return false }
         let rows = matches
         guard !rows.isEmpty else { return false }
         let next: Int
@@ -990,7 +1044,7 @@ private final class Converter: @unchecked Sendable {
         perform(readingSessions: !skill) {
             let reply = try await self.request("preview")
             // Follow the format of the file instead of asking the user to swap direction by hand.
-            let detected = !self.skill && ["codex", "claude"].contains(reply.source ?? "") ? reply.source! : self.source
+            let detected = !self.skill && Harness.sessions.contains(reply.source ?? "") ? reply.source! : self.source
             var openedEntry = entry
             if !self.skill {
                 openedEntry.client = detected
@@ -1018,7 +1072,7 @@ private final class Converter: @unchecked Sendable {
         panel.message = client == nil ? (project.isEmpty || validProject ? L("选择恢复会话时使用的本地工程目录") : L("原工程已不可用，请重新选择目标工程文件夹。")) :
             (skill ? L("选择 skills 根目录") : L("选择客户端数据根目录，如 .codex 或 .claude"))
         panel.showsHiddenFiles = client != nil
-        let start = client.map { root($0) } ?? (validProject ? project : preview?.cwd ?? "")
+        let start = client.map { root($0) } ?? (validProject ? project : Self.nearestFolder(preview?.cwd ?? "/"))
         if Self.isFolder(start) { panel.directoryURL = URL(fileURLWithPath: start) }
         if panel.runModal() == .OK, let path = panel.url?.path {
             if let client {
@@ -1028,7 +1082,7 @@ private final class Converter: @unchecked Sendable {
                 skillProject = path
                 refresh(keeping: current?.id, reset: false)
             } else if confirm { changeReviewedProject(path) }
-            else if let current { sessionProjects[current.id] = path }
+            else { useProject(path) }
         }
     }
 
@@ -1056,10 +1110,45 @@ private final class Converter: @unchecked Sendable {
         return name.filter { !$0.isEmpty }.joined(separator: "-") + (handoff ? ".md" : ".jsonl")
     }
 
+    // An OpenCode session is a row in a database, so Finder can only show the database.
+    static func reveal(_ paths: [String]) {
+        let urls = paths.map { URL(fileURLWithPath: $0) }.map { FileManager.default.fileExists(atPath: $0.path) ? $0 : $0.deletingLastPathComponent() }
+        NSWorkspace.shared.activateFileViewerSelecting(Array(Set(urls)))
+    }
+
     var validProject: Bool { Self.isFolder(project) }
+    // Sample sessions have made-up paths, so the demo looks at the folder it would really use.
+    var folderMissing: Bool {
+        guard !skill, let cwd = preview?.cwd, !cwd.isEmpty else { return false }
+        return !Self.isFolder(demo ? project : cwd)
+    }
+
+    func useProject(_ path: String) {
+        if !skill, let current, Self.isFolder(path) { sessionProjects[current.id] = path }
+    }
+
+    func chooseMissingFolder() {
+        guard askFolder else { return }
+        askFolder = false
+        let before = current?.id
+        Task {
+            // Let the explanation close before the system panel takes over.
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !demo, current?.id == before else { return }
+            choose()
+            if validProject { review() }
+        }
+    }
+
+    // Start as close to the lost folder as possible.
+    private static func nearestFolder(_ path: String) -> String {
+        var url = URL(fileURLWithPath: path)
+        while url.path != "/" && !isFolder(url.path) { url.deleteLastPathComponent() }
+        return url.path == "/" ? "" : url.path
+    }
 
     func review() {
-        guard !busy, !confirm else { return }
+        guard !busy, !confirm, !askFolder else { return }
         if !chosen.isEmpty { reviewBatch(); return }
         guard !viewingApproval, result?.sid == nil else { return }
         batch = nil
@@ -1078,9 +1167,9 @@ private final class Converter: @unchecked Sendable {
             }
             result = nil
             if !validProject {
-                guard !demo else { error = L("请选择已存在的目标工程文件夹。"); return }
-                choose()
-                guard validProject else { return }
+                // A bare file panel would not say why it opened. Explain first.
+                askFolder = true
+                return
             }
         } else if !possible { return }
         accept = false
@@ -1165,11 +1254,6 @@ private final class Converter: @unchecked Sendable {
     // Checked, but not transferable now. Kept in case the destination or the file changes again.
     var unavailableChoices: Int { entries.filter { checked.contains($0.id) && $0.status != nil && !canChoose($0) }.count }
     var chosen: [Entry] { entries.filter { checked.contains($0.id) && canChoose($0) } }
-    // The common source of the checked sessions, or nil when both directions are mixed.
-    var chosenSource: String? {
-        let clients = Set(chosen.compactMap(\.client))
-        return clients.count == 1 ? clients.first : nil
-    }
     private var choosable: [Entry] { matches.filter(canChoose) }
     var canChooseMore: Bool { choosable.contains { !checked.contains($0.id) } }
     func chooseAll() { if !blocking && !confirm { checked.formUnion(choosable.map(\.id)) } }
@@ -1194,7 +1278,7 @@ private final class Converter: @unchecked Sendable {
             var items = [BatchItem](), names = Set<String>()
             for (n, entry) in picked.enumerated() {
                 self.progress = (sessions ? L("正在检查会话…") : L("正在检查 Skills…")) + " \(n + 1) / \(picked.count)"
-                var item = BatchItem(entry: entry)
+                var item = BatchItem(entry: entry, target: sessions ? self.sessionTarget(entry.client!) : self.target)
                 if sessions { await self.inspectSession(&item) } else { await self.inspectSkill(&item, names: &names) }
                 items.append(item)
             }
@@ -1235,6 +1319,7 @@ private final class Converter: @unchecked Sendable {
             item.token = token
             item.partial = reply.partial == true
             item.lossy = item.partial || (reply.media ?? 0) + (reply.redacted ?? 0) > 0
+            item.original = reply.cwd ?? ""
             if item.project.isEmpty {
                 // The same rule as a single import: an explicit choice, then the original folder.
                 let original = demo ? sandbox.appendingPathComponent("Aurora").path : reply.cwd ?? ""

@@ -62,6 +62,9 @@ SECRET = re.compile(
     r"|\b[a-z]{2,12}://[^/\s:@]+:[^/\s@]+@",
     re.I,
 )
+# Some models write their reasoning into the reply itself, whichever client runs them.
+# Only complete blocks at the start count, so a reply that talks about these tags stays whole.
+THINKING = re.compile(r"\s*<(think|thinking|thought|reasoning)>(.*?)</\1>\s*", re.I | re.S)
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
@@ -99,6 +102,16 @@ class Message:
     text: str
     timestamp: str = ""
     phase: str = ""
+    # For the preview only. Reasoning is never written, exported or imported.
+    thinking: str = ""
+
+
+def reasoning(text):
+    found, start = [], 0
+    while match := THINKING.match(text, start):
+        found.append(match[2].strip())
+        start = match.end()
+    return "\n\n".join(filter(None, found)), text[start:] if start else text
 
 
 @dataclass
@@ -125,7 +138,7 @@ class Chat:
         if not isinstance(content, list):
             self.note("invalid", line)
             return
-        parts = []
+        parts, thoughts = [], []
         for block in content:
             block = mapping(block)
             kind = block.get("type")
@@ -137,7 +150,15 @@ class Chat:
                 text = block.get("text")
                 if not isinstance(text, str):
                     self.note("invalid", line)
-                elif HIDDEN.search(text) or private(block):
+                    continue
+                if role == "assistant" and THINKING.match(text):
+                    thought, text = reasoning(text)
+                    self.note("internal", line)
+                    if thought and not private(block):
+                        thoughts.append(thought)
+                    if not text:
+                        continue
+                if HIDDEN.search(text) or private(block):
                     self.note("internal", line)
                 else:
                     parts.append(text)
@@ -156,7 +177,8 @@ class Chat:
         if n:
             self.note("redaction", line)
         return Message(line, role, CONTROL.sub("�", text), stamp(when),
-                       phase if role == "assistant" and phase in ("final_answer", "commentary") else "")
+                       phase if role == "assistant" and phase in ("final_answer", "commentary") else "",
+                       CONTROL.sub("�", SECRET.sub(tr("[已遮盖]"), "\n\n".join(thoughts))))
 
     def report(self):
         for key, n in sorted(self.counts.items()):
@@ -343,6 +365,11 @@ def portable(rows, chat):
 
 
 def read(path, source="auto", *, inspect_approvals=False):
+    import opencode
+    if opencode.split(path):
+        if source not in ("auto", "opencode"):
+            raise ValueError(tr("文件格式与来源目录不符，请检查会话所在目录。"))
+        return opencode.read(path)
     chat = Chat(source)
     if not path.is_file():
         raise ValueError(tr("需要单个普通 JSONL 文件"))
@@ -410,7 +437,12 @@ def read(path, source="auto", *, inspect_approvals=False):
 def export(chat):
     yield dict(format=FORMAT, source=chat.source, counts=chat.counts, locations=chat.locations)
     for m in chat.messages:
-        yield dict(type="message", **vars(m))
+        yield dict(type="message", **{k: v for k, v in vars(m).items() if k != "thinking"})
 
 
-READERS = {"codex": codex, "claude": claude}
+def opencode_rows(rows, chat):
+    import opencode
+    opencode.reader(rows, chat)
+
+
+READERS = {"codex": codex, "claude": claude, "opencode": opencode_rows}

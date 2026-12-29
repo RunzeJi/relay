@@ -92,6 +92,33 @@ struct VoiceTranscript: View {
     }
 }
 
+// Reasoning that a model wrote into its reply. Shown for reading, never transferred.
+struct ThinkingNote: View {
+    let text: String
+    let expanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
+                    Image(systemName: "brain")
+                    Text(L("思考过程")).fontWeight(.medium)
+                    Text(L("不会迁移")).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }.font(.system(size: 13)).padding(.horizontal, 11).frame(height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(expanded ? L("已展开") : L("已折叠"))
+            if expanded {
+                Divider().padding(.horizontal, 11)
+                MessageMarkdown(value: text).foregroundStyle(.secondary)
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.background(Color.gray.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 struct TransferSummary: View {
     let messages: Int
     let omitted: [String: Int]

@@ -148,6 +148,6 @@ class HarnessTests(unittest.TestCase):
             read("link")
 
     def test_sessions_reject_skill_clients(self):
-        for key in ["opencode","grok","antigravity","pi"]:
+        for key in ["grok","antigravity","pi"]:
             with self.assertRaises(ValueError):
                 desktop.run(dict(skill=False,action="index",source=key))

@@ -15,6 +15,7 @@ import discovery
 import l10n
 from l10n import tr
 import native
+import opencode
 import storage
 import preview
 
@@ -97,7 +98,9 @@ def main(a):
         return skills(a)
     if a.action == "list":
         root = a.home or native.home(a.source)
-        paths = sorted(native.files(a.source, root), key=lambda f: f.stat().st_mtime, reverse=True)
+        found = native.files(a.source, root)
+        # OpenCode session IDs already sort from newest to oldest.
+        paths = sorted(found, key=str) if a.source == "opencode" else sorted(found, key=lambda f: f.stat().st_mtime, reverse=True)
         for path in paths[:max(0, a.limit)]:
             print(shlex.quote(str(path)))
         if not paths:
@@ -122,8 +125,11 @@ def main(a):
     storage.check_path(a.project)
     project = a.project.resolve(strict=True)
     root = a.home or storage.clean(native.home(a.to))
-    sid, dest, rows = native.plan(a.to, project, root, chat.messages)
-    storage.fresh(dest)
+    if a.to == chat.source:
+        raise ValueError(tr("请指定不同客户端"))
+    sid, dest, rows = native.plan(a.to, project, root, chat.messages, source=chat.source)
+    program = lambda: opencode.binary(Path.home(), os.environ.get("PATH", "").split(os.pathsep))
+    native.ready(a.to, root, dest, program)
     print(tr("目标工程"), shlex.quote(str(project)))
     print(tr("目标文件"), shlex.quote(str(dest)))
     partial = any(chat.counts[k] for k in ("invalid", "unknown", "gap", "voice"))
@@ -134,13 +140,11 @@ def main(a):
     if not a.apply:
         print(tr("预览，未写入。确认后追加 --apply，将重新生成 ID。"))
         return
-    dump(dest, rows)
-    cmd = ["codex", "resume", sid] if a.to == "codex" else ["claude", "--resume", sid]
-    var = "CODEX_HOME" if a.to == "codex" else "CLAUDE_CONFIG_DIR"
+    native.write(a.to, root, dest, rows, project, program)
+    print(tr("已写入"), shlex.quote(str(dest)))
     print(tr("会话 ID"), sid)
     print(tr("手动恢复（请先核对历史和工程信任设置）"))
-    config = "env -u CLAUDE_CONFIG_DIR" if a.to == "claude" and root == Path.home() / ".claude" else f"{var}={shlex.quote(str(root))}"
-    print(f"cd {shlex.quote(str(project))} && {config} {shlex.join(cmd)}")
+    print(native.resume(a.to, root, sid, project))
 
 
 if __name__ == "__main__":

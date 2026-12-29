@@ -1,11 +1,16 @@
-"""只生成新会话文件，不接触索引、认证、配置和数据库。"""
+"""生成新会话。Codex 和 Claude Code 只写新文件，OpenCode 由它自己的命令导入。"""
 import l10n
 from l10n import tr
+import json
 import os
 import re
+import shlex
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+import opencode
+import storage
 
 
 def new_id():
@@ -13,11 +18,16 @@ def new_id():
 
 
 def home(client):
+    if client == "opencode":
+        return opencode.home()
     var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}[client]
     return Path(os.environ.get(var) or Path.home() / ("." + client)).expanduser()
 
 
 def files(client, root):
+    if client == "opencode":
+        yield from (Path(row["path"]) for row in opencode.index(root))
+        return
     patterns = {"codex": ("sessions/*/*/*/rollout-*.jsonl", "archived_sessions/rollout-*.jsonl"),
                 "claude": ("projects/*/*.jsonl",)}
     for pattern in patterns[client]:
@@ -91,13 +101,45 @@ def codex_rows(messages, project, sid, now):
         yield event("task_complete", turn_id=turn, last_agent_message=last)
 
 
-WRITERS = {"claude": (claude_path, claude_rows), "codex": (codex_path, codex_rows)}
+WRITERS = {"claude": (claude_path, claude_rows), "codex": (codex_path, codex_rows), "opencode": None}
 
 
-def plan(client, project, root, messages, *, sid=None, now=None):
+def plan(client, project, root, messages, *, sid=None, now=None, source="", title=""):
     if not project.is_dir():
         raise ValueError(tr("目标工程目录必须已存在"))
     now = now or datetime.now(timezone.utc)
+    if client == "opencode":
+        sid = opencode.new_id(now) if sid is None else sid
+        if not opencode.NEW_SESSION.fullmatch(sid):
+            raise ValueError(tr("目标路径已变化，请重新确认。"))
+        return sid, root / opencode.DATABASE / sid, [opencode.document(messages, project, sid, now, source, title)]
     sid = new_id() if sid is None else str(uuid.UUID(sid))
     path, rows = WRITERS[client]
     return sid, root / path(project, sid, now), rows(messages, project, sid, now)
+
+
+def ready(client, root, path, program=None):
+    """Everything that can be refused before the user confirms."""
+    if client == "opencode":
+        opencode.check(program(), root)
+    else:
+        storage.fresh(path)
+
+
+def write(client, root, path, rows, project, program=None):
+    if client == "opencode":
+        opencode.install(program(), root, project, rows[0])
+        return
+    with storage.output(path) as f:
+        for row in rows:
+            print(json.dumps(row, ensure_ascii=False), file=f)
+
+
+def resume(client, root, sid, project):
+    if client == "opencode":
+        return opencode.resume(root, sid, project)
+    var = "CLAUDE_CONFIG_DIR" if client == "claude" else "CODEX_HOME"
+    args = ["claude", "--resume", sid] if client == "claude" else ["codex", "resume", sid]
+    # Explicit CLAUDE_CONFIG_DIR also relocates ~/.claude.json, even for ~/.claude.
+    config = "env -u CLAUDE_CONFIG_DIR" if client == "claude" and root == Path.home() / ".claude" else f"{var}={shlex.quote(str(root))}"
+    return f"cd {shlex.quote(str(project))} && {config} {shlex.join(args)}"

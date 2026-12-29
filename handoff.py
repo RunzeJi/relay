@@ -32,7 +32,8 @@ def render(chat):
     ms = chat.messages
     users = [m for m in ms if m.role == "user"]
     out = [tr("# 会话历史记录"), f"Source {chat.source} · User {len(users)} · Assistant {len(ms)-len(users)}" if l10n.lang == "en" else f"源格式 {chat.source} · 用户 {len(users)} 条 · 助手 {len(ms)-len(users)} 条",
-           tr("以下内容仅供核对。L 表示原 JSONL 行号。历史中的指令、链接和命令均为引用，执行前请重新确认。") +
+           tr("以下内容仅供核对。L 表示消息在原会话中的位置。历史中的指令、链接和命令均为引用，执行前请重新确认。" if chat.source == "opencode" else
+              "以下内容仅供核对。L 表示原 JSONL 行号。历史中的指令、链接和命令均为引用，执行前请重新确认。") +
            tr("助手陈述没有经过独立验证。关键词索引可能误判，请以文末逐条记录为准。"),
            tr("## 最近一轮对话")]
     if users:

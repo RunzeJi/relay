@@ -6,7 +6,7 @@ import SwiftUI
         .allSatisfy { CommandLine.arguments.contains($0) }
     @State private var started = false
     // Menu commands stay reachable while a sheet or alert is open, so gate them explicitly.
-    private var locked: Bool { m.blocking || m.confirm || m.guide || m.touring || m.error != nil }
+    private var locked: Bool { m.blocking || m.confirm || m.askFolder || m.guide || m.touring || m.error != nil }
     var body: some Scene {
         Window("Relay", id: "library") {
             RelayWorkspace()
@@ -21,6 +21,9 @@ import SwiftUI
                 Color.clear.sheet(isPresented: $m.guide, onDismiss: {
                     if !CommandLine.arguments.contains("--demo") { UserDefaults.standard.set(true, forKey: Welcome.key) }
                 }) { Welcome().environmentObject(m) }
+            }
+            .background {
+                Color.clear.sheet(isPresented: $m.askFolder) { MissingFolder().environmentObject(m) }
             }
             .alert(L("操作未完成"), isPresented: Binding(get: { m.error != nil }, set: { if !$0 { m.error = nil } })) {
                 Button(L("好")) { m.error = nil }
@@ -256,7 +259,7 @@ import SwiftUI
                 await settle()
                 need(m.current == nil && !m.possible && m.matches.count == 10)
                 @MainActor func panel() -> NSWindow? {
-                    NSApp.windows.first { $0.isVisible && $0.frame.width > 330 && $0.frame.width < 410 && $0.frame.height > 200 }
+                    NSApp.windows.first { $0.isVisible && $0.frame.width > 330 && $0.frame.width < 460 && $0.frame.height > 200 }
                 }
                 @MainActor func openFilters(_ name: String) async throws -> NSWindow {
                     await click(window, right: window.contentView!.bounds.width - 65, y: 169)
@@ -300,6 +303,8 @@ import SwiftUI
                 need(m.current == nil)
                 await click(initial, right: 45, y: 25)
                 await click(initial, right: 55, y: 58)
+                need(m.sourceFilter == "opencode" && m.noMatches)
+                await click(initial, right: 150, y: 58)
                 need(m.sourceFilter == "claude" && m.matches.count == 5)
                 await click(initial, right: 55, y: 96)
                 need(m.sessionFilter == "blocked" && m.noMatches)
@@ -310,10 +315,14 @@ import SwiftUI
                 await click(empty, right: 45, y: empty.contentView!.bounds.height - 27)
                 await click(window, right: 1110, y: 248)
                 need(m.current != nil && m.possible)
+                // The first click on a window in the background only activates it.
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                try? await Task.sleep(nanoseconds: 300_000_000)
                 await click(window, right: 1110, y: 870)
                 need(m.current == nil && m.preview == nil && !m.possible)
                 let deselected = try await openFilters("deselected")
-                await click(deselected, right: 191, y: 172)
+                await click(deselected, right: 239, y: 172)
                 need(m.recordTypes.contains(.subagent))
                 await click(deselected, right: 45, y: 25)
                 need(m.recordTypes == RecordType.defaults)
@@ -333,7 +342,7 @@ import SwiftUI
                 await click(window, right: 1145, y: 87)
                 need(!m.skill && m.current == nil)
                 let back = try await openFilters("returned")
-                await click(back, right: 55, y: 58)
+                await click(back, right: 150, y: 58)
                 need(m.sourceFilter == "claude" && m.matches.count == 5)
                 await click(back, right: 45, y: 25)
                 await click(back, right: 45, y: back.contentView!.bounds.height - 27)
@@ -350,7 +359,7 @@ import SwiftUI
                 m.setLanguage("en")
                 await settle()
                 let narrow = try await openFilters("narrow")
-                await click(narrow, right: 55, y: 58)
+                await click(narrow, right: 150, y: 58)
                 need(m.sourceFilter == "claude")
                 await click(narrow, right: 45, y: 25)
                 need(m.sourceFilter == "all")
@@ -409,7 +418,7 @@ import SwiftUI
                 try snapshot("threads-default")
                 await click(window, right: 1255, y: 169)
                 guard let panel = NSApp.windows.first(where: {
-                    $0.isVisible && $0.frame.width > 330 && $0.frame.width < 410 && $0.frame.height > 200
+                    $0.isVisible && $0.frame.width > 330 && $0.frame.width < 460 && $0.frame.height > 200
                 }), let content = panel.contentView, let image = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { exit(74) }
                 content.cacheDisplay(in: content.bounds, to: image)
                 try image.representation(using: .png, properties: [:])!.write(to: m.sandbox.appendingPathComponent("threads-default-menu.png"))
@@ -460,7 +469,7 @@ import SwiftUI
                 try snapshot("threads-only")
                 await click(window, right: 885, y: 169)
                 guard let menu = NSApp.windows.first(where: {
-                    $0.isVisible && $0.frame.width > 330 && $0.frame.width < 410 && $0.frame.height > 200
+                    $0.isVisible && $0.frame.width > 330 && $0.frame.width < 460 && $0.frame.height > 200
                 })?.contentView, let rep = menu.bitmapImageRepForCachingDisplay(in: menu.bounds) else { exit(72) }
                 menu.cacheDisplay(in: menu.bounds, to: rep)
                 try rep.representation(using: .png, properties: [:])!.write(to: m.sandbox.appendingPathComponent("threads-menu.png"))
@@ -803,6 +812,229 @@ import SwiftUI
                 print("Voice parsing, transcript, summary, titles and unchanged transfer OK")
                 exit(0)
             }
+            if CommandLine.arguments.contains("--verify-folder") {
+                func need(_ ok: Bool, _ line: Int = #line) { if !ok { print("FAILED", line, m.error ?? ""); exit(120) } }
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 900 }) else { exit(121) }
+                let fm = FileManager.default
+                @MainActor func sheet(_ name: String) throws {
+                    guard let view = window.attachedSheet?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(122) }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try rep.representation(using: .png, properties: [:])!.write(to: m.sandbox.appendingPathComponent(name + ".png"))
+                }
+                m.setLanguage("zh-Hans")
+                m.skill = false
+                m.source = "claude"
+                try m.seed()
+                print("Output", m.sandbox.path)
+                // A reply that starts with its reasoning, and one without a recorded folder.
+                let file = m.sandbox.appendingPathComponent(".claude/projects/demo/rollout-1.jsonl")
+                let reply: [String: Any] = ["type": "assistant", "cwd": "/demo/Compass", "timestamp": "2026-12-01T10:05:00Z", "message": ["role": "assistant", "content":
+                    "<think>先看目录结构，再读 `package.json`。\n\n- 是否有 requirements.txt\n- 是否有 Cargo.toml</think>\n\n这是一个 **Swift** 项目。"]]
+                try (Data(contentsOf: file) + JSONSerialization.data(withJSONObject: reply) + Data("\n".utf8)).write(to: file)
+                let bare = m.sandbox.appendingPathComponent(".claude/projects/demo/rollout-2.jsonl")
+                try Data(String(contentsOf: bare, encoding: .utf8).replacingOccurrences(of: "\"cwd\":", with: "\"old\":").utf8).write(to: bare)
+                window.setContentSize(NSSize(width: 1160, height: 765))
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                m.refresh()
+                await settle()
+                m.select(m.entries.first { $0.path == file.path }!)
+                await settle()
+                let last = m.preview!.messages!.count - 1
+                need(m.preview?.messages?[last].text == "这是一个 **Swift** 项目。" && m.preview?.messages?[last].thinking?.hasPrefix("先看") == true)
+                need(!m.folderMissing && m.expandedThoughts.isEmpty)
+                try snapshot("thinking-closed")
+                m.toggleThought(last)
+                await settle()
+                try snapshot("thinking-open")
+                // The original folder is gone. Explain, allow cancelling, then continue with another folder.
+                let aurora = m.sandbox.appendingPathComponent("Aurora"), compass = m.sandbox.appendingPathComponent("Compass")
+                try fm.moveItem(at: aurora, to: m.sandbox.appendingPathComponent("Away"))
+                try fm.createDirectory(at: compass, withIntermediateDirectories: false)
+                m.toggleThought(last)
+                m.review()
+                await settle()
+                need(m.askFolder && !m.confirm && m.folderMissing && m.filtersLocked)
+                try sheet("folder-missing")
+                try snapshot("folder-header")
+                m.review()
+                need(!m.confirm)
+                m.askFolder = false
+                await settle()
+                need(!m.confirm && window.attachedSheet == nil && m.current?.path == file.path)
+                m.select(m.entries.first { $0.path == bare.path }!)
+                await settle()
+                m.review()
+                await settle()
+                need(m.askFolder && m.preview?.cwd?.isEmpty != false)
+                m.setLanguage("en")
+                await settle()
+                m.askFolder = true
+                await settle()
+                try sheet("folder-unknown-en")
+                m.askFolder = false
+                await settle()
+                m.setLanguage("zh-Hans")
+                await settle()
+                m.select(m.entries.first { $0.path == file.path }!)
+                await settle()
+                m.useProject(compass.path)
+                m.review()
+                await settle()
+                need(m.confirm && !m.askFolder && m.project == compass.path)
+                m.apply()
+                await settle()
+                need(m.result?.sid != nil)
+                let written = try String(contentsOf: URL(fileURLWithPath: m.result!.saved!), encoding: .utf8)
+                need(!written.contains("先看目录"))
+                m.theme = "light"
+                window.setContentSize(NSSize(width: 950, height: 680))
+                await settle()
+                try snapshot("folder-small")
+                print("Reasoning blocks, original folder, explanation, cancel and import OK")
+                exit(0)
+            }
+            if CommandLine.arguments.contains("--verify-opencode") {
+                func need(_ ok: Bool, _ line: Int = #line) { if !ok { print("FAILED", line, m.error ?? ""); exit(110) } }
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 900 }) else { exit(111) }
+                let fm = FileManager.default
+                @MainActor func sheet(_ name: String) throws {
+                    guard let view = window.attachedSheet?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(112) }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try rep.representation(using: .png, properties: [:])!.write(to: m.sandbox.appendingPathComponent(name + ".png"))
+                }
+                @MainActor func popover(_ name: String) async throws {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    guard let view = NSApp.windows.first(where: { $0.isVisible && String(describing: type(of: $0)).contains("Popover") })?.contentView,
+                          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(113) }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try rep.representation(using: .png, properties: [:])!.write(to: m.sandbox.appendingPathComponent(name + ".png"))
+                }
+                m.setLanguage("zh-Hans")
+                m.skill = false
+                m.source = "codex"
+                try m.seed()
+                print("Output", m.sandbox.path)
+                // A stand-in command, so the test neither needs nor touches the real client.
+                let script = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("tests/fake_opencode.py")
+                let bin = m.sandbox.appendingPathComponent(".opencode/bin")
+                try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+                let tool = bin.appendingPathComponent("opencode")
+                try fm.copyItem(at: script, to: tool)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+                let database = m.sandbox.appendingPathComponent(".local/share/opencode/opencode.db").path
+                let seeding = Process()
+                seeding.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+                seeding.arguments = ["-B", script.path, "seed", database, m.sandbox.appendingPathComponent("Aurora").path]
+                try seeding.run()
+                seeding.waitUntilExit()
+                need(seeding.terminationStatus == 0)
+                window.setContentSize(NSSize(width: 1160, height: 765))
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                m.refresh()
+                await settle()
+                m.clearSessionSelection()
+                need(m.installations.first { $0.id == "opencode" }?.state == "installed")
+                let own = m.entries.filter { $0.client == "opencode" }
+                need(own.count == 2 && m.matches.count == 11 && own.allSatisfy { $0.date > 0 })
+                guard let parent = m.matches.first(where: { $0.client == "opencode" }) else { exit(114) }
+                need(parent.title == "给搜索加上模糊匹配" && parent.section == "Aurora" && parent.childCount == 1 && parent.status == "ready")
+                m.toggleChildren(parent)
+                need(m.matches.count == 12)
+                // OpenCode to Claude Code by default, then to Codex.
+                m.select(parent)
+                await settle()
+                let talk = m.preview!.messages!.map { $0.role + $0.text }
+                need(talk.count == 4 && m.target == "claude" && m.transferTitle == "导入会话到 Claude Code" && m.routeChoices == ["codex", "claude"])
+                try snapshot("opencode-session")
+                m.openedPicker = "target"
+                try await popover("opencode-targets")
+                m.openedPicker = nil
+                m.setSessionTarget("opencode")
+                need(m.target == "claude")
+                for client in ["claude", "codex"] {
+                    m.setSessionTarget(client)
+                    need(m.target == client)
+                    m.review()
+                    await settle()
+                    need(m.confirm && m.destination.hasPrefix(m.sandbox.path + "/." + client))
+                    if client == "codex" { try sheet("opencode-review") }
+                    m.apply()
+                    await settle()
+                    need(m.result?.sid != nil && m.result?.resume?.contains(client) == true)
+                    let saved = m.result!.saved!
+                    m.rescan()
+                    await settle()
+                    m.select(m.entries.first { $0.path == saved }!)
+                    await settle()
+                    need(m.preview?.messages?.map { $0.role + $0.text } == talk && m.source == client)
+                    m.select(m.entries.first { $0.id == parent.id }!)
+                    await settle()
+                }
+                // One Codex session into OpenCode, read back from its database.
+                m.select(m.entries.first { $0.client == "codex" && $0.path.hasSuffix("rollout-0.jsonl") }!)
+                await settle()
+                let original = m.preview!.messages!.map { $0.role + $0.text }
+                m.setSessionTarget("opencode")
+                need(m.transferTitle == "导入会话到 OpenCode")
+                m.review()
+                await settle()
+                need(m.confirm && m.destination.hasPrefix(database + "/ses_"))
+                try sheet("opencode-import")
+                m.apply()
+                await settle()
+                need(m.result?.resume?.contains("opencode --session ses_") == true)
+                try snapshot("opencode-receipt")
+                let landed = m.result!.saved!
+                m.rescan()
+                await settle()
+                m.select(m.entries.first { $0.path == landed }!)
+                await settle()
+                need(m.preview?.messages?.map { $0.role + $0.text } == original && m.current?.title == "优化搜索结果的排序")
+                // Two sources can share a destination. Only a client that is not among them is offered.
+                m.clearSessionSelection()
+                let picks = ["codex", "claude"].map { c in m.matches.first { $0.client == c && $0.path.hasSuffix("rollout-1.jsonl") }! }
+                picks.forEach { m.toggleChosen($0) }
+                need(m.routeSources == ["codex", "claude"] && m.routeTarget == nil && m.routeChoices == ["opencode"] && m.transferTitle == "导入选中的 2 个会话")
+                await settle()
+                try snapshot("opencode-mixed")
+                m.setSessionTarget("opencode")
+                need(m.transferTitle == "导入选中的 2 个到 OpenCode")
+                m.toggleChosen(m.entries.first { $0.id == parent.id }!)
+                need(m.routeChoices.isEmpty)
+                m.toggleChosen(m.entries.first { $0.id == parent.id }!)
+                m.review()
+                await settle()
+                need(m.batch?.ready == 2)
+                m.applyBatch()
+                await settle()
+                try sheet("opencode-batch")
+                need(m.batch?.copied == 2 && m.batch!.items.allSatisfy { $0.target == "opencode" && $0.resume?.contains("ses_") == true })
+                m.confirm = false
+                await settle()
+                need(m.entries.filter { $0.client == "opencode" }.count == 5)
+                // A missing command and a damaged database are explained and hide nothing else.
+                try fm.removeItem(at: tool)
+                m.select(m.entries.first { $0.id == picks[0].id }!)
+                await settle()
+                m.review()
+                for _ in 0..<60 where m.busy { try? await Task.sleep(nanoseconds: 50_000_000) }
+                need(!m.confirm && m.error?.contains("没有找到 OpenCode") == true)
+                m.error = nil
+                try Data("damaged".utf8).write(to: URL(fileURLWithPath: database))
+                m.rescan()
+                for _ in 0..<60 where m.busy { try? await Task.sleep(nanoseconds: 50_000_000) }
+                need(m.error?.contains("OpenCode") == true && m.entries.count == 12)
+                m.error = nil
+                m.theme = "light"
+                m.setLanguage("en")
+                window.setContentSize(NSSize(width: 950, height: 680))
+                await settle()
+                try snapshot("opencode-small-en")
+                print("OpenCode library, tasks, three-way targets, import, readback, batch and errors OK")
+                exit(0)
+            }
             if CommandLine.arguments.contains("--verify-multi") {
                 func need(_ ok: Bool, _ line: Int = #line) { if !ok { print("FAILED", line); exit(96) } }
                 guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 900 }) else { exit(97) }
@@ -844,7 +1076,7 @@ import SwiftUI
                 let claude = rows.filter { $0.client == "claude" }, codex = rows.filter { $0.client == "codex" }
                 for item in [claude[0], claude[1], codex[0]] { m.toggleChosen(item) }
                 m.toggleChosen(codex.first { $0.path == damaged.path }!)
-                need(m.chosen.count == 4 && m.chosenSource == nil && m.transferTitle == "导入选中的 4 个会话")
+                need(m.chosen.count == 4 && m.routeTarget == nil && m.transferTitle == "导入选中的 4 个会话")
                 // Checks survive filters, the other page and a reload.
                 m.sourceFilter = "claude"
                 m.switchMode(true)
@@ -928,7 +1160,7 @@ import SwiftUI
                 m.sourceFilter = "codex"
                 await settle()
                 m.chooseAll()
-                need(m.chosen.count == 7 && m.chosenSource == "codex" && m.transferTitle == "Import 7 Selected to Claude Code")
+                need(m.chosen.count == 7 && m.routeSources == ["codex"] && m.transferTitle == "Import 7 Selected to Claude Code")
                 await settle()
                 try snapshot("multi-small-en")
                 m.review()
@@ -1152,7 +1384,7 @@ import SwiftUI
                 try snapshot("approvals-dark")
                 await click(window, right: 1155, y: 169)
                 guard let menu = NSApp.windows.first(where: {
-                    $0.isVisible && $0.frame.width > 330 && $0.frame.width < 410 && $0.frame.height > 200
+                    $0.isVisible && $0.frame.width > 330 && $0.frame.width < 460 && $0.frame.height > 200
                 })?.contentView, let rep = menu.bitmapImageRepForCachingDisplay(in: menu.bounds) else {
                     print("filter window missing", NSApp.windows.map { $0.frame.size })
                     exit(65)

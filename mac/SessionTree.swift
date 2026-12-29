@@ -2,7 +2,7 @@ import Foundation
 
 enum SessionTree {
     // Input is already sorted and constrained by search, client and eligibility.
-    // Expand only explicit Codex thread links, never shared session IDs or titles.
+    // Expand only explicit thread links, never shared session IDs or titles.
     // A parent can own dozens of tasks. Show the first few until all are requested.
     static let batch = 5
 
@@ -10,7 +10,7 @@ enum SessionTree {
                      revealed: Set<String> = [], limited: Bool = false) -> [Entry] {
         var parents = [String: String]()
         var children = [String: [Entry]]()
-        for item in entries where item.client == "codex" && item.record != .approval {
+        for item in entries where item.client != "claude" && item.record != .approval {
             if let key = item.identity?.exactID, parents[key] == nil { parents[key] = item.id }
         }
         for item in entries where item.record == .subagent && item.identity?.exactID != nil {

@@ -48,15 +48,16 @@ struct AgentPicker: View {
     var shown: Binding<Bool> {
         Binding(get: { m.openedPicker == side }, set: { m.openedPicker = $0 ? side : nil })
     }
-    var id: String { source ? m.source : m.target }
+    // Checked sessions from several clients may still have different destinations.
+    var id: String? { source ? m.source : m.skill ? m.target : m.routeTarget }
 
     var body: some View {
         Button { m.openedPicker = side } label: {
             HStack(spacing: 7) {
-                AgentMark(id: id)
-                Text(Harness.spec(id).name).font(.system(size: 14, weight: .medium)).lineLimit(1).fixedSize()
+                if let id { AgentMark(id: id) }
+                Text(id.map { Harness.spec($0).name } ?? L("各自的目标")).font(.system(size: 14, weight: .medium)).lineLimit(1).fixedSize()
                 Spacer(minLength: 1)
-                if let state = m.clientState(id), state.state != "installed" && !m.demo {
+                if let id, let state = m.clientState(id), state.state != "installed" && !m.demo {
                     Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
                 }
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium))
@@ -64,7 +65,7 @@ struct AgentPicker: View {
                 .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.36)))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).help((source ? L("来源") : L("目标")) + " · " + m.root(id))
+        }.buttonStyle(.plain).help((source ? L("来源") : L("目标")) + (id.map { " · " + m.root($0) } ?? ""))
             .popover(isPresented: shown) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(m.skill ? (source ? L("Skill 来源") : L("Skill 目标")) : (source ? L("会话来源") : L("会话目标"))).font(.headline).padding(8)
@@ -72,6 +73,7 @@ struct AgentPicker: View {
                         Button {
                             m.openedPicker = nil
                             if item.id == id { return }
+                            if !m.skill { m.setSessionTarget(item.id); return }
                             if item.id == (source ? m.target : m.source) { m.changePair(m.target, m.source) }
                             else { m.changePair(source ? item.id : m.source, source ? m.target : item.id) }
                         } label: {
@@ -95,7 +97,7 @@ struct AgentPicker: View {
                         }.buttonStyle(.plain).help(m.root(item.id))
                     }
                     Divider()
-                    Text(m.skill ? L("检测不运行客户端。未检出时仍可选择本地 Skill 目录。") : L("会话迁移支持 Codex 和 Claude Code。"))
+                    Text(m.skill ? L("检测不运行客户端。未检出时仍可选择本地 Skill 目录。") : L("Relay 会记住每个来源的目标。导入 OpenCode 需要先安装 OpenCode 2。"))
                         .font(.callout).foregroundStyle(.secondary).padding(7).fixedSize(horizontal: false, vertical: true)
                 }.frame(width: 310).padding(10).background(Color(nsColor: .windowBackgroundColor))
             }
@@ -149,10 +151,11 @@ struct WorkspaceToolbar: View {
                 if !m.skill {
                     if !m.chosen.isEmpty {
                         // Several sessions are waiting. Mixed directions are listed one by one in the review.
-                        if let client = m.chosenSource {
-                            Client(name: Harness.spec(client).name)
+                        if m.routeSources.count == 1 { Client(name: Harness.spec(m.routeSources[0]).name) }
+                        else { ForEach(m.routeSources, id: \.self) { AgentMark(id: $0) } }
+                        if !m.routeChoices.isEmpty {
                             Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                            Client(name: Harness.spec(client == "codex" ? "claude" : "codex").name)
+                            AgentPicker(source: false)
                         }
                     } else if m.viewingApproval {
                         Client(name: "Codex")
@@ -160,7 +163,8 @@ struct WorkspaceToolbar: View {
                     } else if m.current != nil && !m.hiddenSession {
                         Client(name: m.from)
                         Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                        Client(name: m.to)
+                        // The receipt below belongs to the finished import, so its route stays fixed.
+                        if m.result?.sid != nil { Client(name: m.to) } else { AgentPicker(source: false) }
                     }
                 } else {
                     AgentPicker(source: true)
@@ -328,6 +332,7 @@ private struct SessionFilters: View {
                     Text(L("全部来源")).tag("all")
                     Text("Codex").tag("codex")
                     Text("Claude Code").tag("claude")
+                    Text("OpenCode").tag("opencode")
                 }
                 Picker(L("可迁移性"), selection: $m.sessionFilter) {
                     Text(L("全部状态")).tag("all")
@@ -359,7 +364,7 @@ private struct SessionFilters: View {
                 Spacer()
                 Button(L("完成")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
-        }.padding(17).frame(width: 336).background(Color.panelSurface)
+        }.padding(17).frame(width: 384).background(Color.panelSurface)
             // SwiftUI can capture a disabled presenter when constructing the
             // popover. Read the current transaction state in the panel itself.
             .environment(\.isEnabled, !m.filtersLocked)

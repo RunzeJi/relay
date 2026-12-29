@@ -44,11 +44,46 @@ def setup(base):
 def install(project, env, src, dst):
     example = ROOT / "examples" / (src + ".jsonl")
     bundle = project.parent / (src + ".jsonl")
-    bridge = str(ROOT / "bridge")
-    subprocess.check_output([bridge, "export", example, "-o", bundle], env=env)
-    receipt = subprocess.check_output([bridge, "import", bundle, "--to", dst,
+    subprocess.check_output([str(ROOT / "bridge"), "export", example, "-o", bundle], env=env)
+    return bring(project, env, bundle, dst)
+
+
+def bring(project, env, path, dst):
+    receipt = subprocess.check_output([str(ROOT / "bridge"), "import", path, "--to", dst,
                                        "--project", project, "--apply"], env=env, text=True)
-    return re.search(r"会话 ID ([0-9a-f-]{36})", receipt).group(1)
+    return re.search(r"会话 ID (ses_\w+|[0-9a-f-]{36})", receipt).group(1)
+
+
+def opencode(project, env):
+    """Bring both formats into the installed OpenCode, read them back, then take them out again."""
+    binary = Path.home() / ".opencode/bin/opencode"
+    if not binary.exists():
+        print("OpenCode 未安装，跳过")
+        return
+    home = Path(env["HOME"])
+    # A copy-on-write clone keeps the real installation and its data out of reach.
+    target = home / ".opencode/bin/opencode"
+    target.parent.mkdir(parents=True)
+    subprocess.check_call(["/bin/cp", "-c", binary, target])
+    offline = dict(env, OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_MODELS_FETCH="1")
+    for src in ("codex", "claude"):
+        sid = bring(project, env, project.parent / (src + ".jsonl"), "opencode")
+        out = subprocess.check_output([target, "session", "export", "--standalone", sid], cwd=project, env=offline, timeout=30)
+        messages = json.loads(out)["messages"]
+        actual = [(m["type"], (m.get("text") or m["content"][0]["text"]).split()[0]) for m in messages]
+        if actual != list(zip(["user", "assistant"] * 2, TOKENS)):
+            raise RuntimeError("OpenCode 轮次、角色或文本不符")
+        listed = json.loads(subprocess.check_output([target, "session", "list", "--standalone", "--format", "json"], cwd=project, env=offline, timeout=30))
+        if sid not in [s["id"] for s in listed]:
+            raise RuntimeError("OpenCode 列表缺少新会话")
+        print("opencode", src, actual, flush=True)
+    path = home / ".local/share/opencode/opencode.db" / sid
+    for dst in ("codex", "claude"):
+        binary = shutil.which(dst)
+        new = bring(project, env, path, dst)
+        terminal(binary, dst, new, project, env)
+        if dst == "codex":
+            rpc(binary, new, project, env)
 
 
 def terminal(binary, name, sid, cwd, env):
@@ -153,6 +188,7 @@ def main():
             terminal(binary, dst, sid, project, env)
             if dst == "codex":
                 rpc(binary, sid, project, env)
+        opencode(project, env)
 
 
 if __name__ == "__main__":

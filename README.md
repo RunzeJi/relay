@@ -26,11 +26,11 @@ Relay carries conversations and skills across. Pick, confirm, keep going.
 
 ## Features
 
-- **Keep the conversation.** Import a Codex session into Claude Code, or the other way around. Then copy one command to continue in Terminal.
+- **Keep the conversation.** Move a session between Codex, Claude Code and OpenCode, in any direction. Then copy one command to continue in Terminal.
 - **Move several at once.** Check any number of sessions or skills and confirm once. Each is handled separately, so one failure never stops the rest.
 - **Share skills across six tools.** Preview text and inspect flagged attachments before copying. Existing skills with the same name are never replaced.
 - **See it before it happens.** The review shows where everything comes from and where it goes. Relay tells you when something can't come along.
-- **Find anything.** Sessions from both tools share one list with search, filters and sorting. Subtasks open like folders in Finder.
+- **Find anything.** Sessions from all three tools share one list with search, filters and sorting. Subtasks open like folders in Finder.
 - **Export any time.** Save a session's history as Markdown.
 - **A real Mac app.** Built with SwiftUI, with dark mode, keyboard navigation, and English and Chinese interfaces.
 
@@ -76,7 +76,7 @@ Open Relay.
 | --- | :---: | :---: |
 | Codex | ✅ | ✅ |
 | Claude Code | ✅ | ✅ |
-| OpenCode | Coming soon | ✅ |
+| OpenCode | ✅ | ✅ |
 | Pi | Coming soon | ✅ |
 | Grok Build | Coming soon | ✅ |
 | Antigravity | Coming soon | ✅ |
@@ -91,6 +91,8 @@ Open Relay.
 | Text from voice mode | Hidden reasoning, sign-ins and permissions |
 
 Every tool records its calls differently, and forcing them across could leave a session that won't open. Relay moves the conversation text only.
+
+Importing into OpenCode needs OpenCode 2 or later.
 
 ## Privacy and safety
 
